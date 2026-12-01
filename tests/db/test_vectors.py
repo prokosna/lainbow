@@ -2,16 +2,23 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 from alembic import command
 from pgvector.sqlalchemy import Vector
 from sqlalchemy import create_engine, inspect, text
+from sqlalchemy.orm import Session
 
 from lainbow.core.method import AnalysisMethod
 from lainbow.core.models import MODELS, ModelId, ModelSpec, Purpose
+from lainbow.db import vectors
 from lainbow.db.migrate import get_alembic_config, upgrade_to_head
 from lainbow.db.vectors import (
     ensure_vector_store,
+    profile_literal,
+    quoted_vector_table_name,
+    set_ef_search,
     validate_profile,
     vector_index_name,
     vector_table,
@@ -83,6 +90,40 @@ def test_vector_index_name_rejects_invalid_profile() -> None:
     for invalid in ["bad'profile", "bad profile", "UPPER_CASE", "semi;colon", ""]:
         with pytest.raises(ValueError, match="Invalid profile name"):
             vector_index_name("muq", invalid)
+
+
+def test_profile_literal() -> None:
+    """profile_literal quotes valid profiles and rejects invalid ones."""
+    assert profile_literal("default") == "'default'"
+    assert profile_literal("a-b-1") == "'a-b-1'"
+    for invalid in ["bad'profile", "bad profile", "UPPER_CASE", "semi;colon", ""]:
+        with pytest.raises(ValueError, match="Invalid profile name"):
+            profile_literal(invalid)
+
+
+def test_quoted_vector_table_name(monkeypatch: pytest.MonkeyPatch) -> None:
+    """quoted_vector_table_name uses PostgreSQL identifier quoting."""
+    assert quoted_vector_table_name(ModelId.MUQ) == f"vectors_{ModelId.MUQ}"
+
+    for model_name, expected in [
+        ("Fake-Upper", '"vectors_Fake-Upper"'),
+        ('odd"name', '"vectors_odd""name"'),
+    ]:
+        monkeypatch.setattr(
+            vectors,
+            "vector_table",
+            lambda m: SimpleNamespace(name=f"vectors_{m}"),
+        )
+        assert quoted_vector_table_name(model_name) == expected
+
+
+def test_set_ef_search_rejects_non_positive() -> None:
+    """set_ef_search raises ValueError when ef_search <= 0."""
+    engine = create_engine("sqlite:///:memory:")
+    with Session(engine) as session:
+        for invalid in (0, -1, -100):
+            with pytest.raises(ValueError, match="ef_search must be positive"):
+                set_ef_search(session, invalid)
 
 
 # ---------------------------------------------------------------------------
@@ -162,6 +203,20 @@ def test_ensure_vector_store_fake_model_and_cascade(
             ).scalar()
             == 0
         )
+
+
+@pytest.mark.postgres
+def test_set_ef_search_postgres(clean_db: str) -> None:
+    """set_ef_search sets hnsw.ef_search for the current Postgres transaction."""
+    upgrade_to_head(clean_db)
+    engine = create_engine(clean_db)
+    with engine.begin() as conn:
+        ensure_vector_store(conn, "muq", "default")
+
+    with Session(engine) as session:
+        set_ef_search(session, 123)
+        current = session.execute(text("SHOW hnsw.ef_search")).scalar_one()
+        assert current == "123"
 
 
 @pytest.mark.postgres

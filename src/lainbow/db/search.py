@@ -6,12 +6,12 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from sqlalchemy import Select, func, literal_column, select, text
+from sqlalchemy import Select, func, literal_column, select
 from sqlalchemy.orm import Session
 
 from lainbow.db.neighbors import profile_stats
 from lainbow.db.schema import NeighborProfile, NeighborStat, Track
-from lainbow.db.vectors import validate_profile, vector_table
+from lainbow.db.vectors import profile_literal, set_ef_search, vector_table
 
 CANDIDATES = 200
 
@@ -50,7 +50,6 @@ def _nearest_statement(
     csls_k: int = 0,
 ) -> Select[Any]:
     """Build the SELECT query for nearest neighbor search."""
-    valid_profile = validate_profile(profile)
     tbl = vector_table(model)
     use_csls = prof is not None and prof.k == csls_k
 
@@ -58,7 +57,7 @@ def _nearest_statement(
 
     distance = tbl.c.embedding.cosine_distance(list(query))
     inner = select(tbl.c.track_id, distance.label("distance")).where(
-        tbl.c.profile == literal_column(f"'{valid_profile}'")
+        tbl.c.profile == literal_column(profile_literal(profile))
     )
     if exclude_track_id is not None:
         inner = inner.where(tbl.c.track_id != exclude_track_id)
@@ -81,7 +80,7 @@ def _nearest_statement(
                 NeighborStat,
                 (NeighborStat.track_id == near.c.track_id)
                 & (NeighborStat.model == model)
-                & (NeighborStat.profile == valid_profile),
+                & (NeighborStat.profile == profile),
             )
             .order_by(
                 (2 * (1 - near.c.distance) - func.coalesce(NeighborStat.r, prof.mean_r)).desc(),
@@ -111,7 +110,7 @@ def nearest(
 
     fetch_limit = max(CANDIDATES, limit) if use_csls else limit
     ef_search = min(1000, max(40, fetch_limit * 2))
-    session.execute(text(f"SET LOCAL hnsw.ef_search = {ef_search}"))
+    set_ef_search(session, ef_search)
 
     stmt = _nearest_statement(
         model=model,
