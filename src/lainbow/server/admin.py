@@ -23,6 +23,7 @@ from lainbow.db.schema import ActiveProfile, Run, Track
 from lainbow.db.session import make_engine, make_session_factory
 from lainbow.db.work import progress
 from lainbow.server import engines
+from lainbow.server.runs import RUN_KINDS
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -134,7 +135,7 @@ def _status_text(
     sections.append(engine_table)
 
     run_rows: list[tuple[str, ...]] = []
-    for kind in ("scan", "vacuum", "analyze"):
+    for kind in RUN_KINDS:
         run = session.scalar(
             select(Run).where(Run.kind == kind).order_by(Run.created_at.desc()).limit(1)
         )

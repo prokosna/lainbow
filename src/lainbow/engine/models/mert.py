@@ -9,14 +9,13 @@ import numpy.typing as npt
 import torch
 from transformers import AutoModel, Wav2Vec2FeatureExtractor
 
+from lainbow.core.models import MODELS
 from lainbow.engine.models.aggregate import l2_normalize, pad_by_wrapping
 from lainbow.engine.models.base import EmbedResult
 
 REPO_ID = "m-a-p/MERT-v1-330M"
 # Pinned Hugging Face commit. Changing it changes the weights: bump the ModelSpec revision.
 REVISION = "5240c2708a5acaee1007f43fb9735c7dcd0b78c9"
-SAMPLE_RATE = 24000
-CLIP_SEC = 10
 START_LAYER = 12
 NUM_LAYERS = 4
 
@@ -57,11 +56,13 @@ class MertModel:
         """Embed each clip and average the rows."""
         if self._model is None:
             raise RuntimeError("model is not loaded")
-        length = SAMPLE_RATE * CLIP_SEC
+        spec = MODELS[self.id]
+        assert spec.clip_sec is not None
+        length = int(spec.sample_rate * spec.clip_sec)
         source = np.concatenate(clips)
         padded = [pad_by_wrapping(c, length, source) for c in clips]
         inputs = self._processor(
-            padded, sampling_rate=SAMPLE_RATE, padding=True, return_tensors="pt"
+            padded, sampling_rate=spec.sample_rate, padding=True, return_tensors="pt"
         )
         inputs = {k: v.to(self._device) for k, v in inputs.items()}
         with torch.inference_mode():

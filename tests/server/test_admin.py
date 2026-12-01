@@ -91,6 +91,7 @@ def test_status_shows_counts(env: str, capsys: pytest.CaptureFixture[str]) -> No
     gpu = next(line for line in out.splitlines() if line.startswith("gpu1"))
     assert "never" in gpu
     assert "scan" in out
+    assert "neighbors" in out
 
 
 @pytest.mark.postgres

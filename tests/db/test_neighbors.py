@@ -18,6 +18,7 @@ from lainbow.db.migrate import upgrade_to_head
 from lainbow.db.neighbors import plan_refresh, profile_stats, refresh
 from lainbow.db.schema import NeighborStat
 from lainbow.db.session import make_session_factory
+from lainbow.db.tracks import forget_analysis
 from lainbow.db.vectors import ensure_vector_store, vector_index_name, vector_table
 
 pytestmark = pytest.mark.postgres
@@ -387,3 +388,34 @@ def test_refresh_generic_plan_uses_hnsw_index(
         rows = session.execute(text(f"EXPLAIN {sql.text}"), {"ids": [tids[0]]}).all()
         plan = "\n".join(r[0] for r in rows)
         assert idx_name in plan
+
+
+def test_forget_analysis_removes_neighbor_stats(
+    db_engine: Engine,
+    fake_model: str,
+) -> None:
+    """forget_analysis deletes NeighborStat rows for the forgotten track only."""
+    t0, t1 = add_tracks(db_engine, 2)
+    add_vectors(
+        db_engine,
+        fake_model,
+        "p1",
+        {t0: [1.0, 0.0, 0.0, 0.0], t1: [0.0, 1.0, 0.0, 0.0]},
+    )
+
+    with Session(db_engine) as session:
+        session.add_all(
+            [
+                NeighborStat(model=fake_model, profile="p1", track_id=t0, r=0.5),
+                NeighborStat(model=fake_model, profile="p1", track_id=t1, r=0.6),
+            ]
+        )
+        session.commit()
+
+        forget_analysis(session, t0)
+        session.commit()
+
+        assert session.scalar(select(NeighborStat).where(NeighborStat.track_id == t0)) is None
+        kept = session.scalar(select(NeighborStat).where(NeighborStat.track_id == t1))
+        assert kept is not None
+        assert kept.r == pytest.approx(0.6)

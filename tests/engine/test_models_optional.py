@@ -1,5 +1,6 @@
 """CLAP and MERT wrappers with fake modules (no weights)."""
 
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -8,6 +9,7 @@ import numpy as np
 import pytest
 import torch
 
+from lainbow.core.models import MODELS
 from lainbow.engine.models import clap, mert
 
 
@@ -45,8 +47,11 @@ def test_clap(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
 
     monkeypatch.setattr(clap, "_clap_module", module)
     monkeypatch.setattr(clap, "hf_hub_download", download)
-    monkeypatch.setattr(clap, "SAMPLE_RATE", 2)
-    monkeypatch.setattr(clap, "CLIP_SEC", 3)
+    monkeypatch.setattr(
+        clap,
+        "MODELS",
+        {**MODELS, "clap": replace(MODELS["clap"], sample_rate=2, clip_sec=3.0)},
+    )
     model = clap.ClapModel(tmp_path)
     model.load("cpu")
     assert seen["module"] == {"enable_fusion": False, "amodel": "HTSAT-base", "device": "cpu"}
@@ -97,8 +102,11 @@ def test_mert(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
         SimpleNamespace(from_pretrained=processor_from_pretrained),
     )
     monkeypatch.setattr(mert, "AutoModel", SimpleNamespace(from_pretrained=from_pretrained))
-    monkeypatch.setattr(mert, "SAMPLE_RATE", 2)
-    monkeypatch.setattr(mert, "CLIP_SEC", 3)
+    monkeypatch.setattr(
+        mert,
+        "MODELS",
+        {**MODELS, "mert": replace(MODELS["mert"], sample_rate=2, clip_sec=3.0)},
+    )
     model = mert.MertModel(tmp_path)
     model.load("cpu")
     assert seen["model"] == (
