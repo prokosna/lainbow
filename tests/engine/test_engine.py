@@ -30,6 +30,7 @@ from lainbow.engine.client import (
 )
 from lainbow.engine.models import registry
 from lainbow.engine.models.base import AudioModel
+from lainbow.engine.pool import ModelPool
 from lainbow.engine.text_api import create_app
 from lainbow.engine.worker import Worker
 
@@ -45,7 +46,14 @@ needs_ffmpeg = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg
 
 
 def _worker(server: MockServer, models: dict[str, AudioModel], **settings: object) -> Worker:
-    return Worker(server.client(), models, make_settings(**settings), server.plan)
+    pool = ModelPool(models)
+    pool.load_initial()
+    return Worker(
+        server.client(),
+        pool,
+        make_settings(**settings),
+        server.plan,
+    )
 
 
 @needs_ffmpeg
@@ -204,7 +212,14 @@ def test_worker_run_forever_propagates_engine_outdated_error(
         return httpx.Response(409, json={"detail": detail_msg})
 
     client = ServerClient("http://server", "tok", transport=httpx.MockTransport(handler_409))
-    worker = Worker(client, {"a": FakeModel("a")}, make_settings(), server.plan)
+    pool = ModelPool({"a": FakeModel("a")})
+    pool.load_initial()
+    worker = Worker(
+        client,
+        pool,
+        make_settings(),
+        server.plan,
+    )
     stop = threading.Event()
     with caplog.at_level("WARNING"), pytest.raises(EngineOutdatedError) as exc_info:
         worker.run_forever(stop)
@@ -243,7 +258,9 @@ def test_decode_error(tmp_path: Path) -> None:
 
 
 def test_text_api() -> None:
-    http = TestClient(create_app({"a": FakeModel("a")}))
+    pool = ModelPool({"a": FakeModel("a")})
+    pool.load_initial()
+    http = TestClient(create_app(pool))
     r = http.post("/text-embedding", json={"model": "a", "text": "hello"})
     assert r.status_code == 200
     assert r.json()["embedding"] == list(FakeModel().embed_text("hello"))
