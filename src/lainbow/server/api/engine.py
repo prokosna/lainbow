@@ -30,7 +30,7 @@ from lainbow.server.state import SessionDep, StateDep
 router = APIRouter(prefix="/engine/v1")
 
 
-def current_engine(request: Request, session: SessionDep) -> RegisteredEngine:
+def current_engine(request: Request, state: StateDep, session: SessionDep) -> RegisteredEngine:
     """Authenticate the bearer token and return the calling engine."""
     unauthorized = HTTPException(
         status_code=401,
@@ -41,9 +41,8 @@ def current_engine(request: Request, session: SessionDep) -> RegisteredEngine:
     scheme, _, token = header.partition(" ")
     if scheme.lower() != "bearer" or not token.strip():
         raise unauthorized
-    settings: ServerSettings = request.app.state.settings
     # Online/offline status depends on lease_sec; cap touch throttling at half of it.
-    interval = min(engines.HEARTBEAT_INTERVAL_SEC, settings.lease_sec / 2)
+    interval = min(engines.HEARTBEAT_INTERVAL_SEC, state.settings.lease_sec / 2)
     auth = engines.authenticate(session, token.strip(), min_touch_interval_sec=interval)
     if auth is None:
         session.rollback()
