@@ -80,7 +80,9 @@ The settings most people touch:
 ## API
 
 - `GET /health`: liveness.
-- `GET /api/v1/stats`: library and analysis counts.
+- `GET /api/v1/stats`: library and analysis counts. Per-model analysis progress is under `analysis`;
+  `pending_tasks` and `running_tasks` count background runs (scan, vacuum, analyze, neighbor
+  stats), not tracks.
 - `GET /api/v1/songs/search`: natural-language search (`q`, `model_name`, `limit`).
 - `GET /api/v1/songs/{path}/similar`: songs similar to a song (`model_name`, `limit`), ranked with CSLS
   (see [docs/design.md](docs/design.md#similar-song-ranking)).
