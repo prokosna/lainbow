@@ -5,6 +5,7 @@ from unittest.mock import MagicMock
 
 import pytest
 import uvicorn
+from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
 
@@ -12,6 +13,7 @@ import lainbow
 from lainbow.core.settings import ServerSettings
 from lainbow.server import __main__ as server_main
 from lainbow.server.app import create_app
+from lainbow.server.state import ServerState, get_state
 
 
 @pytest.fixture(autouse=True)
@@ -69,3 +71,23 @@ def test_server_main_valid_settings(
     assert "********" in captured.err
     assert "secretpw" not in captured.err
     assert "database schema is up to date (revision 0001_initial)" in captured.err
+
+
+def test_get_state_uninitialized_raises() -> None:
+    app = FastAPI()
+    request = Request({"type": "http", "app": app, "headers": []})
+    with pytest.raises(RuntimeError, match="server state is not initialized"):
+        get_state(request)
+
+
+def test_create_app_sets_server_state(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("lainbow.server.app.activate_profiles", MagicMock(return_value=()))
+    settings = ServerSettings(
+        database_url=SecretStr("postgresql://localhost/test"),
+        scan_interval_min=0,
+        similar_csls_k=0,
+    )
+    app = create_app(settings, session_factory=MagicMock())
+    with TestClient(app):
+        assert isinstance(app.state.server, ServerState)
+        assert app.state.server.settings == settings
