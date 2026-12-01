@@ -3,16 +3,25 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, Field
 from sqlalchemy import select
 
 import lainbow
-from lainbow.core.method import AnalysisMethod
 from lainbow.core.models import MODELS
+from lainbow.core.protocol import (
+    ClaimIn,
+    ClaimItem,
+    ClaimOut,
+    PlanOut,
+    PlanTask,
+    ReleaseOut,
+    ResultsIn,
+    ResultsOut,
+    TaskRef,
+)
 from lainbow.db import work
 from lainbow.db.schema import RegisteredEngine, Track
 from lainbow.server import engines
@@ -57,93 +66,6 @@ def current_engine(request: Request, session: SessionDep) -> RegisteredEngine:
 
 
 EngineDep = Annotated[RegisteredEngine, Depends(current_engine)]
-
-
-class PlanTask(BaseModel):
-    """An active task together with what an engine needs to run it."""
-
-    model: str
-    profile: str
-    method: AnalysisMethod
-    sample_rate: int
-    clip_sec: float | None
-    dimension: int
-
-
-class PlanOut(BaseModel):
-    """Response of GET /plan."""
-
-    tasks: list[PlanTask]
-
-
-class ClaimIn(BaseModel):
-    """Body of POST /claim."""
-
-    models: list[str]
-    limit: int = Field(ge=1, le=64)
-
-
-class TaskRef(BaseModel):
-    """A (model, profile) pair."""
-
-    model: str
-    profile: str
-
-
-class ClaimItem(BaseModel):
-    """A leased track."""
-
-    track_id: int
-    path: str
-    duration_sec: float
-    lease_until: str
-    tasks: list[TaskRef]
-
-
-class ClaimOut(BaseModel):
-    """Response of POST /claim."""
-
-    items: list[ClaimItem]
-
-
-class ResultIn(BaseModel):
-    """A computed embedding."""
-
-    track_id: int
-    model: str
-    profile: str
-    embedding: list[float]
-    details: dict[str, Any] | None = None
-
-
-class FailureIn(BaseModel):
-    """A failed analysis."""
-
-    track_id: int
-    model: str
-    profile: str
-    error: str
-
-
-class ResultsIn(BaseModel):
-    """Body of POST /results."""
-
-    results: list[ResultIn] = []
-    failures: list[FailureIn] = []
-
-
-class ResultsOut(BaseModel):
-    """Response of POST /results."""
-
-    accepted: int
-    rejected: int
-    failed: int
-
-
-class ReleaseOut(BaseModel):
-    """Response of POST /release."""
-
-    released: int
 
 
 @router.get("/plan")

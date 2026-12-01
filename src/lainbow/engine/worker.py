@@ -12,12 +12,12 @@ from pathlib import Path
 
 from lainbow.core.method import Span, clip_plan
 from lainbow.core.models import MODELS
+from lainbow.core.protocol import ClaimItem, FailureIn, PlanOut, PlanTask, ResultIn
 from lainbow.core.settings import EngineSettings
 from lainbow.engine import audio
 from lainbow.engine.client import ServerClient, ServerUnreachableError
 from lainbow.engine.loading import Loading
 from lainbow.engine.models.base import AudioModel
-from lainbow.engine.protocol import ClaimItem, FailureIn, PlanOut, PlanTask, ResultIn
 
 logger = logging.getLogger(__name__)
 

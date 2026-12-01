@@ -6,7 +6,7 @@ from pathlib import Path
 import httpx
 
 import lainbow
-from lainbow.engine.protocol import (
+from lainbow.core.protocol import (
     ClaimIn,
     ClaimOut,
     FailureIn,

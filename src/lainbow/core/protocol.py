@@ -1,4 +1,6 @@
-"""Wire models of the server's ``/engine/v1`` API, mirrored on the engine side."""
+"""Wire models for the server-engine HTTP protocol."""
+
+from __future__ import annotations
 
 from typing import Any
 
@@ -105,3 +107,20 @@ class TextEmbeddingOut(BaseModel):
     """Response of POST /text-embedding."""
 
     embedding: list[float]
+
+
+__all__ = [
+    "ClaimIn",
+    "ClaimItem",
+    "ClaimOut",
+    "FailureIn",
+    "PlanOut",
+    "PlanTask",
+    "ReleaseOut",
+    "ResultIn",
+    "ResultsIn",
+    "ResultsOut",
+    "TaskRef",
+    "TextEmbeddingIn",
+    "TextEmbeddingOut",
+]

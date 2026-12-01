@@ -20,6 +20,7 @@ from fastapi.testclient import TestClient
 
 import lainbow
 from lainbow.core.method import Span
+from lainbow.core.protocol import PlanOut
 from lainbow.engine import audio
 from lainbow.engine.client import (
     EngineOutdatedError,
@@ -29,7 +30,6 @@ from lainbow.engine.client import (
 )
 from lainbow.engine.models import registry
 from lainbow.engine.models.base import AudioModel
-from lainbow.engine.protocol import PlanOut
 from lainbow.engine.text_api import create_app
 from lainbow.engine.worker import Worker
 

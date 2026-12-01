@@ -8,7 +8,7 @@ from typing import Any
 import uvicorn
 from fastapi import FastAPI, HTTPException
 
-from lainbow.engine.protocol import TextEmbeddingIn, TextEmbeddingOut
+from lainbow.core.protocol import TextEmbeddingIn, TextEmbeddingOut
 
 logger = logging.getLogger(__name__)
 
