@@ -12,7 +12,12 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from lainbow.db.schema import NeighborProfile, NeighborStat
-from lainbow.db.vectors import validate_profile, vector_table
+from lainbow.db.vectors import (
+    profile_literal,
+    quoted_vector_table_name,
+    set_ef_search,
+    vector_table,
+)
 
 MIN_VECTORS = 1000
 GROW_RATIO = 1.25
@@ -76,21 +81,21 @@ def plan_refresh(
 
 def _compute_sql(model: str, profile: str, k: int) -> TextClause:
     """Build the SQL query for computing average neighbor similarity."""
-    valid_profile = validate_profile(profile)
+    table_sql = quoted_vector_table_name(model)
+    profile_sql = profile_literal(profile)
     k_val = int(k)
-    tbl = vector_table(model)
     return text(
         f"""
         SELECT v.track_id,
           (SELECT avg(1 - d) FROM (
              SELECT w.embedding <=> v.embedding AS d
-             FROM "{tbl.name}" w
-             WHERE w.profile = '{valid_profile}' AND w.track_id <> v.track_id
+             FROM {table_sql} w
+             WHERE w.profile = {profile_sql} AND w.track_id <> v.track_id
              ORDER BY w.embedding <=> v.embedding
              LIMIT {k_val}
           ) n) AS r
-        FROM "{tbl.name}" v
-        WHERE v.profile = '{valid_profile}' AND v.track_id = ANY(:ids)
+        FROM {table_sql} v
+        WHERE v.profile = {profile_sql} AND v.track_id = ANY(:ids)
         """
     )
 
@@ -108,7 +113,7 @@ def _refresh_chunk(
     for attempt in range(_MAX_CHUNK_RETRIES + 1):
         with session_factory() as session:
             try:
-                session.execute(text(f"SET LOCAL hnsw.ef_search = {ef_search}"))
+                set_ef_search(session, ef_search)
                 rows = session.execute(
                     compute_sql,
                     {"ids": chunk_ids},

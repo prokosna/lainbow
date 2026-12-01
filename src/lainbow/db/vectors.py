@@ -7,6 +7,7 @@ import re
 
 from pgvector.sqlalchemy import Vector
 from sqlalchemy import BigInteger, Column, Connection, ForeignKey, MetaData, Table, Text, text
+from sqlalchemy.orm import Session
 
 from lainbow.core import models
 from lainbow.db.schema import POSTGRES_NAMING_CONVENTION, Track
@@ -27,6 +28,16 @@ def validate_profile(profile: str) -> str:
     if not _PROFILE_PATTERN.match(profile):
         raise ValueError(f"Invalid profile name: {profile!r}. Profile must match '^[a-z0-9-]+$'.")
     return profile
+
+
+def profile_literal(profile: str) -> str:
+    """Validate profile and return it as a single-quoted SQL string literal.
+
+    Use this where PostgreSQL requires a literal rather than a bind parameter
+    so that partial HNSW indexes on ``profile`` match even on generic plans.
+    """
+    valid = validate_profile(profile)
+    return f"'{valid}'"
 
 
 def vector_index_name(model: str, profile: str) -> str:
@@ -75,22 +86,41 @@ def vector_table(model: str) -> Table:
     return table
 
 
+def quoted_vector_table_name(model: str) -> str:
+    """Return the double-quoted vector table name for the given model."""
+    tbl = vector_table(model)
+    if '"' in tbl.name:
+        raise ValueError(f"Invalid vector table name: {tbl.name!r}")
+    return f'"{tbl.name}"'
+
+
+def set_ef_search(session: Session, ef_search: int) -> None:
+    """Set ``hnsw.ef_search`` for the current transaction."""
+    if ef_search <= 0:
+        raise ValueError(f"ef_search must be positive, got {ef_search}")
+    session.execute(text(f"SET LOCAL hnsw.ef_search = {int(ef_search)}"))
+
+
 def ensure_vector_store(conn: Connection, model: str, profile: str) -> None:
     """Ensure that the vector table and the HNSW index for the given profile exist."""
     tbl = vector_table(model)
     tbl.create(conn, checkfirst=True)
 
     index_name = vector_index_name(model, profile)
+    quote = conn.dialect.identifier_preparer.quote
     sql = text(
-        f"CREATE INDEX IF NOT EXISTS {index_name} "
-        f"ON {tbl.name} USING hnsw (embedding vector_cosine_ops) "
-        f"WHERE profile = '{profile}'"
+        f"CREATE INDEX IF NOT EXISTS {quote(index_name)} "
+        f"ON {quote(tbl.name)} USING hnsw (embedding vector_cosine_ops) "
+        f"WHERE profile = {profile_literal(profile)}"
     )
     conn.execute(sql)
 
 
 __all__ = [
     "ensure_vector_store",
+    "profile_literal",
+    "quoted_vector_table_name",
+    "set_ef_search",
     "validate_profile",
     "vector_index_name",
     "vector_metadata",
