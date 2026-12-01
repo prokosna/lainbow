@@ -66,7 +66,7 @@ def make_neighbors_job(
                 kind=kind,
                 stop=stop,
             )
-            if stop is not None and stop.is_set():
+            if stats.get("interrupted"):
                 raise RunInterruptedError("interrupted")
             elapsed = time.monotonic() - t0
             computed = stats.get("computed", 0)

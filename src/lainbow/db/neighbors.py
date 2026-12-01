@@ -231,6 +231,8 @@ def refresh(
             )
             session.commit()
 
+    if interrupted:
+        return {"computed": computed, "interrupted": 1}
     return {"computed": computed}
 
 

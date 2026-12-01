@@ -456,7 +456,7 @@ def test_refresh_full_stop_interrupts_without_updating_profile(
         kind="full",
         stop=stop,
     )
-    assert res == {"computed": 5}
+    assert res == {"computed": 5, "interrupted": 1}
 
     with base_factory() as session:
         stats = session.scalars(
