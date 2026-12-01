@@ -8,6 +8,7 @@ from typing import Literal
 
 from sqlalchemy import TextClause, exists, func, select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from lainbow.db.schema import NeighborProfile, NeighborStat
@@ -16,7 +17,9 @@ from lainbow.db.vectors import validate_profile, vector_table
 MIN_VECTORS = 1000
 GROW_RATIO = 1.25
 SHRINK_RATIO = 0.8
+# `stop` is checked between chunks, so shutdown waits at most one chunk.
 CHUNK = 1000
+_MAX_CHUNK_RETRIES = 2
 
 Refresh = Literal["none", "full", "missing"]
 
@@ -92,6 +95,51 @@ def _compute_sql(model: str, profile: str, k: int) -> TextClause:
     )
 
 
+def _refresh_chunk(
+    session_factory: Callable[[], Session],
+    *,
+    compute_sql: TextClause,
+    model: str,
+    profile: str,
+    chunk_ids: list[int],
+    ef_search: int,
+) -> int:
+    """Compute and upsert neighbor stats for one chunk, retrying on concurrent track deletion."""
+    for attempt in range(_MAX_CHUNK_RETRIES + 1):
+        with session_factory() as session:
+            try:
+                session.execute(text(f"SET LOCAL hnsw.ef_search = {ef_search}"))
+                rows = session.execute(
+                    compute_sql,
+                    {"ids": chunk_ids},
+                ).all()
+
+                records = [
+                    {"model": model, "profile": profile, "track_id": row[0], "r": float(row[1])}
+                    for row in rows
+                    if row[1] is not None
+                ]
+                if records:
+                    stmt = pg_insert(NeighborStat).values(records)
+                    session.execute(
+                        stmt.on_conflict_do_update(
+                            index_elements=[
+                                NeighborStat.model,
+                                NeighborStat.profile,
+                                NeighborStat.track_id,
+                            ],
+                            set_={"r": stmt.excluded.r},
+                        )
+                    )
+                session.commit()
+                return len(records)
+            except IntegrityError:
+                session.rollback()
+                if attempt == _MAX_CHUNK_RETRIES:
+                    raise
+    return 0
+
+
 def refresh(
     session_factory: Callable[[], Session],
     *,
@@ -145,32 +193,14 @@ def refresh(
             interrupted = True
             break
         chunk_ids = target_ids[i : i + CHUNK]
-        with session_factory() as session:
-            session.execute(text(f"SET LOCAL hnsw.ef_search = {ef_search}"))
-            rows = session.execute(
-                compute_sql,
-                {"ids": chunk_ids},
-            ).all()
-
-            records = [
-                {"model": model, "profile": profile, "track_id": row[0], "r": float(row[1])}
-                for row in rows
-                if row[1] is not None
-            ]
-            if records:
-                stmt = pg_insert(NeighborStat).values(records)
-                session.execute(
-                    stmt.on_conflict_do_update(
-                        index_elements=[
-                            NeighborStat.model,
-                            NeighborStat.profile,
-                            NeighborStat.track_id,
-                        ],
-                        set_={"r": stmt.excluded.r},
-                    )
-                )
-            session.commit()
-            computed += len(records)
+        computed += _refresh_chunk(
+            session_factory,
+            compute_sql=compute_sql,
+            model=model,
+            profile=profile,
+            chunk_ids=chunk_ids,
+            ef_search=ef_search,
+        )
 
     if kind == "full" and not interrupted:
         with session_factory() as session:

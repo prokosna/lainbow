@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from lainbow.db.neighbors import plan_refresh, refresh
 from lainbow.db.work import Task
+from lainbow.server.runs import RunInterruptedError
 
 logger = logging.getLogger(__name__)
 
@@ -44,7 +45,7 @@ def make_neighbors_job(
         results: dict[str, Any] = {}
         for task in tasks:
             if stop is not None and stop.is_set():
-                break
+                raise RunInterruptedError("interrupted")
             with session_factory() as session:
                 kind = plan_refresh(session, model=task.model, profile=task.profile, k=k)
             if kind == "none":
@@ -65,6 +66,8 @@ def make_neighbors_job(
                 kind=kind,
                 stop=stop,
             )
+            if stop is not None and stop.is_set():
+                raise RunInterruptedError("interrupted")
             elapsed = time.monotonic() - t0
             computed = stats.get("computed", 0)
             logger.info(

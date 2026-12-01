@@ -29,6 +29,10 @@ _DEDUP_GROUPS: dict[RunKind, tuple[RunKind, ...]] = {
 }
 
 
+class RunInterruptedError(Exception):
+    """Raised when a background run is interrupted by a cooperative stop signal."""
+
+
 class RunExecutor:
     """Runs background jobs across two 1-worker lanes and records them in `runs`."""
 
@@ -77,6 +81,9 @@ class RunExecutor:
         self._update(run_id, state="running", started_at=datetime.now(UTC))
         try:
             detail = dict(job())
+        except RunInterruptedError:
+            logger.info("run %s interrupted", run_id)
+            self._update(run_id, state="failed", error="interrupted", finished_at=datetime.now(UTC))
         except Exception as e:
             logger.exception("run %s failed", run_id)
             self._update(run_id, state="failed", error=str(e), finished_at=datetime.now(UTC))
@@ -102,4 +109,4 @@ def get_run(session: Session, run_id: uuid.UUID) -> Run | None:
     return session.get(Run, run_id)
 
 
-__all__ = ["RUN_KINDS", "RunExecutor", "RunKind", "RunState", "get_run"]
+__all__ = ["RUN_KINDS", "RunExecutor", "RunInterruptedError", "RunKind", "RunState", "get_run"]

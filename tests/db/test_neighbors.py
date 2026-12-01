@@ -6,9 +6,10 @@ import math
 import random
 import threading
 from collections.abc import Iterator
+from typing import Any
 
 import pytest
-from sqlalchemy import Engine, create_engine, select, text
+from sqlalchemy import Engine, create_engine, event, select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
@@ -467,3 +468,57 @@ def test_refresh_full_stop_interrupts_without_updating_profile(
         assert len(stats) == 5
         assert profile_stats(session, model=fake_model, profile="p1") is None
         assert plan_refresh(session, model=fake_model, profile="p1", k=3) == "full"
+
+
+def test_refresh_retries_on_concurrent_track_deletion(
+    db_engine: Engine,
+    fake_model: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Deleting a track between chunk SELECT and INSERT triggers IntegrityError and retries."""
+    monkeypatch.setattr(neighbors, "CHUNK", 5)
+    base_factory = make_session_factory(db_engine)
+
+    tids = add_tracks(db_engine, 10)
+    rng = random.Random(654)
+    vecs = {tid: [rng.uniform(-1.0, 1.0) for _ in range(4)] for tid in tids}
+    add_vectors(db_engine, fake_model, "p1", vecs)
+
+    victim_tid = tids[0]
+    deleted = False
+
+    def on_before_cursor_execute(
+        conn: Any,
+        cursor: Any,
+        statement: str,
+        parameters: Any,
+        context: Any,
+        executemany: bool,
+    ) -> None:
+        nonlocal deleted
+        if not deleted and "INSERT INTO neighbor_stats" in statement:
+            deleted = True
+            with Session(db_engine) as del_session:
+                del_session.execute(text("DELETE FROM tracks WHERE id = :id"), {"id": victim_tid})
+                del_session.commit()
+
+    event.listen(db_engine, "before_cursor_execute", on_before_cursor_execute)
+    try:
+        res = refresh(base_factory, model=fake_model, profile="p1", k=3, kind="full")
+    finally:
+        event.remove(db_engine, "before_cursor_execute", on_before_cursor_execute)
+
+    assert deleted
+    assert res == {"computed": 9}
+
+    with base_factory() as session:
+        stats = session.scalars(
+            select(NeighborStat).where(
+                NeighborStat.model == fake_model,
+                NeighborStat.profile == "p1",
+            )
+        ).all()
+        assert {s.track_id for s in stats} == set(tids[1:])
+        prof = profile_stats(session, model=fake_model, profile="p1")
+        assert prof is not None
+        assert prof.k == 3

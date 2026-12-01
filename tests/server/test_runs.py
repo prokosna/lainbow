@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from lainbow.db.migrate import upgrade_to_head
 from lainbow.db.schema import Run
 from lainbow.db.session import make_session_factory
-from lainbow.server.runs import RUN_KINDS, RunExecutor, RunKind, get_run
+from lainbow.server.runs import RUN_KINDS, RunExecutor, RunInterruptedError, RunKind, get_run
 
 
 @pytest.fixture
@@ -128,6 +128,27 @@ def test_shutdown_sets_stop_event(factory: sessionmaker[Session]) -> None:
     run = wait_done(factory, rid)
     assert run.state == "succeeded"
     assert run.detail == {"stopped": True}
+
+
+@pytest.mark.postgres
+def test_shutdown_interrupted_job_records_failed(factory: sessionmaker[Session]) -> None:
+    started = threading.Event()
+    ex = RunExecutor(factory)
+
+    def interrupted_job() -> dict[str, Any]:
+        started.set()
+        ex.stop_event.wait(10)
+        if ex.stop_event.is_set():
+            raise RunInterruptedError("interrupted")
+        return {"ok": True}
+
+    rid = ex.submit("neighbors", interrupted_job)
+    assert started.wait(5)
+    ex.shutdown()
+    run = wait_done(factory, rid)
+    assert run.state == "failed"
+    assert run.error == "interrupted"
+    assert run.finished_at is not None
 
 
 @pytest.mark.postgres
