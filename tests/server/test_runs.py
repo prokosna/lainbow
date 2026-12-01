@@ -76,13 +76,58 @@ def test_duplicate_submit(factory: sessionmaker[Session]) -> None:
     ex = RunExecutor(factory)
     first = ex.submit("scan", lambda: (gate.wait(10), {})[1])
     assert ex.submit("scan", lambda: {}) == first
-    assert ex.submit("vacuum", lambda: {}) != first
+    assert ex.submit("vacuum", lambda: {}) == first
+    assert ex.submit("analyze", lambda: {}) != first
     assert ex.submit("neighbors", lambda: {}) != first
     gate.set()
     wait_done(factory, first)
     second = ex.submit("scan", lambda: {})
     assert second != first
     ex.shutdown()
+
+
+@pytest.mark.postgres
+def test_neighbors_lane_does_not_block_scan(factory: sessionmaker[Session]) -> None:
+    nb_started = threading.Event()
+    nb_gate = threading.Event()
+    ex = RunExecutor(factory)
+
+    def slow_neighbors() -> dict[str, Any]:
+        nb_started.set()
+        nb_gate.wait(10)
+        return {"ok": True}
+
+    nb_id = ex.submit("neighbors", slow_neighbors)
+    assert nb_started.wait(5)
+
+    scan_id = ex.submit("scan", lambda: {"scanned": 1})
+    scan_run = wait_done(factory, scan_id)
+    assert scan_run.state == "succeeded"
+
+    nb_gate.set()
+    nb_run = wait_done(factory, nb_id)
+    assert nb_run.state == "succeeded"
+    ex.shutdown()
+
+
+@pytest.mark.postgres
+def test_shutdown_sets_stop_event(factory: sessionmaker[Session]) -> None:
+    started = threading.Event()
+    ex = RunExecutor(factory)
+    assert not ex.stop_event.is_set()
+
+    def cooperative_job() -> dict[str, Any]:
+        started.set()
+        ex.stop_event.wait(10)
+        return {"stopped": ex.stop_event.is_set()}
+
+    rid = ex.submit("neighbors", cooperative_job)
+    assert started.wait(5)
+    ex.shutdown()
+    assert ex.stop_event.is_set()
+    run = wait_done(factory, rid)
+    assert run.state == "succeeded"
+    assert run.detail == {"stopped": True}
 
 
 @pytest.mark.postgres

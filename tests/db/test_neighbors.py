@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import random
+import threading
 from collections.abc import Iterator
 
 import pytest
@@ -419,3 +420,50 @@ def test_forget_analysis_removes_neighbor_stats(
         kept = session.scalar(select(NeighborStat).where(NeighborStat.track_id == t1))
         assert kept is not None
         assert kept.r == pytest.approx(0.6)
+
+
+def test_refresh_full_stop_interrupts_without_updating_profile(
+    db_engine: Engine,
+    fake_model: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Interrupting refresh('full') stops before next chunk and skips NeighborProfile."""
+    monkeypatch.setattr(neighbors, "CHUNK", 5)
+    monkeypatch.setattr(neighbors, "MIN_VECTORS", 10)
+    base_factory = make_session_factory(db_engine)
+
+    tids = add_tracks(db_engine, 15)
+    rng = random.Random(321)
+    vecs = {tid: [rng.uniform(-1.0, 1.0) for _ in range(4)] for tid in tids}
+    add_vectors(db_engine, fake_model, "p1", vecs)
+
+    stop = threading.Event()
+    calls = 0
+
+    def wrapped_factory() -> Session:
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            stop.set()
+        return base_factory()
+
+    res = refresh(
+        wrapped_factory,
+        model=fake_model,
+        profile="p1",
+        k=3,
+        kind="full",
+        stop=stop,
+    )
+    assert res == {"computed": 5}
+
+    with base_factory() as session:
+        stats = session.scalars(
+            select(NeighborStat).where(
+                NeighborStat.model == fake_model,
+                NeighborStat.profile == "p1",
+            )
+        ).all()
+        assert len(stats) == 5
+        assert profile_stats(session, model=fake_model, profile="p1") is None
+        assert plan_refresh(session, model=fake_model, profile="p1", k=3) == "full"

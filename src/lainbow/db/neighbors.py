@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 from collections.abc import Callable
 from typing import Literal
 
@@ -98,6 +99,7 @@ def refresh(
     profile: str,
     k: int,
     kind: Refresh,
+    stop: threading.Event | None = None,
 ) -> dict[str, int]:
     """Compute and update neighbor stats according to the requested refresh kind."""
     if kind == "none":
@@ -136,8 +138,12 @@ def refresh(
     computed = 0
     ef_search = max(100, 2 * k)
     compute_sql = _compute_sql(model, profile, k)
+    interrupted = False
 
     for i in range(0, len(target_ids), CHUNK):
+        if stop is not None and stop.is_set():
+            interrupted = True
+            break
         chunk_ids = target_ids[i : i + CHUNK]
         with session_factory() as session:
             session.execute(text(f"SET LOCAL hnsw.ef_search = {ef_search}"))
@@ -166,7 +172,7 @@ def refresh(
             session.commit()
             computed += len(records)
 
-    if kind == "full":
+    if kind == "full" and not interrupted:
         with session_factory() as session:
             mean_r = session.scalar(
                 select(func.avg(NeighborStat.r)).where(
