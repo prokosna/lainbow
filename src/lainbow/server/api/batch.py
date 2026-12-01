@@ -67,9 +67,12 @@ def run_scan(state: StateDep, session: SessionDep) -> RunOut:
     return _submit(state, session, "scan")
 
 
-@router.post("/vacuum/run")
+@router.post("/vacuum/run", deprecated=True)
 def run_vacuum(state: StateDep, session: SessionDep) -> RunOut:
-    """Start a library scan (in v2 a scan also removes deleted tracks)."""
+    """Deprecated: same as POST /api/v1/batch/scan/run (a v2 scan also removes deleted tracks).
+
+    Kept for v1 clients.
+    """
     return _submit(state, session, "vacuum")
 
 

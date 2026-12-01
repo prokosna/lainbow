@@ -18,8 +18,6 @@ from lainbow.db.migrate import upgrade_to_head
 from lainbow.db.session import make_session_factory
 from lainbow.server.app import create_app
 
-pytestmark = pytest.mark.postgres
-
 
 @pytest.fixture
 def engine(clean_db: str) -> Iterator[Engine]:
@@ -34,6 +32,7 @@ def factory(engine: Engine) -> sessionmaker[Session]:
     return make_session_factory(engine)
 
 
+@pytest.mark.postgres
 def test_scan_run_and_poll(tmp_path: Path, factory: sessionmaker[Session]) -> None:
     settings = ServerSettings(
         database_url=SecretStr("postgresql://unused/x"), music_dir=tmp_path, scan_interval_min=0
@@ -55,3 +54,12 @@ def test_scan_run_and_poll(tmp_path: Path, factory: sessionmaker[Session]) -> No
         assert vac["kind"] == "vacuum"
 
         assert client.get(f"/api/v1/batch/tasks/{uuid.uuid4()}").status_code == 404
+
+
+def test_vacuum_run_marked_deprecated_in_openapi() -> None:
+    settings = ServerSettings(database_url=SecretStr("postgresql://unused/x"))
+    paths = create_app(settings).openapi()["paths"]
+
+    assert paths["/api/v1/batch/vacuum/run"]["post"].get("deprecated") is True
+    assert not paths["/api/v1/batch/scan/run"]["post"].get("deprecated")
+    assert not paths["/api/v1/batch/analyze/run"]["post"].get("deprecated")

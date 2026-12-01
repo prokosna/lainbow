@@ -85,7 +85,9 @@ The settings most people touch:
 - `GET /api/v1/songs/{path}/similar`: songs similar to a song (`model_name`, `limit`), ranked with CSLS
   (see [docs/design.md](docs/design.md#similar-song-ranking)).
 - `GET /api/v1/songs/{path}/analysis`: analysis state of a song per model.
-- `POST /api/v1/batch/{scan,vacuum,analyze}/run`: start a scan, a vacuum (also a scan) or a retry of failed tracks.
+- `POST /api/v1/batch/{scan,analyze}/run`: start a scan (which also removes deleted tracks) or a retry of
+  failed tracks.
+- `POST /api/v1/batch/vacuum/run`: deprecated alias of `POST /api/v1/batch/scan/run` (kept for v1 clients).
 - `GET /api/v1/batch/tasks/{id}`: status of a run started above.
 
 FastAPI's `/docs` has the full schema.
