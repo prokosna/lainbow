@@ -8,7 +8,7 @@ import uuid
 from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
-from typing import Any, Literal
+from typing import Any, Literal, cast, get_args
 
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session, sessionmaker
@@ -18,7 +18,7 @@ from lainbow.db.schema import Run
 logger = logging.getLogger(__name__)
 
 RunKind = Literal["scan", "vacuum", "analyze", "neighbors"]
-RUN_KINDS: tuple[RunKind, ...] = ("scan", "vacuum", "analyze", "neighbors")
+RUN_KINDS: tuple[RunKind, ...] = cast(tuple[RunKind, ...], get_args(RunKind))
 RunState = Literal["pending", "running", "succeeded", "failed"]
 
 

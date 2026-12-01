@@ -5,7 +5,7 @@ from __future__ import annotations
 import threading
 import time
 from collections.abc import Iterator
-from typing import Any
+from typing import Any, get_args
 
 import pytest
 from sqlalchemy import Engine, create_engine
@@ -14,9 +14,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from lainbow.db.migrate import upgrade_to_head
 from lainbow.db.schema import Run
 from lainbow.db.session import make_session_factory
-from lainbow.server.runs import RunExecutor, get_run
-
-pytestmark = pytest.mark.postgres
+from lainbow.server.runs import RUN_KINDS, RunExecutor, RunKind, get_run
 
 
 @pytest.fixture
@@ -43,6 +41,11 @@ def wait_done(factory: sessionmaker[Session], run_id: Any) -> Run:
     raise AssertionError("run did not finish")
 
 
+def test_run_kinds_matches_literal() -> None:
+    assert get_args(RunKind) == RUN_KINDS
+
+
+@pytest.mark.postgres
 def test_success(factory: sessionmaker[Session]) -> None:
     ex = RunExecutor(factory)
     rid = ex.submit("scan", lambda: {"n": 1})
@@ -54,6 +57,7 @@ def test_success(factory: sessionmaker[Session]) -> None:
     assert run.finished_at is not None
 
 
+@pytest.mark.postgres
 def test_failure(factory: sessionmaker[Session]) -> None:
     def boom() -> dict[str, Any]:
         raise ValueError("boom")
@@ -66,6 +70,7 @@ def test_failure(factory: sessionmaker[Session]) -> None:
     assert run.finished_at is not None
 
 
+@pytest.mark.postgres
 def test_duplicate_submit(factory: sessionmaker[Session]) -> None:
     gate = threading.Event()
     ex = RunExecutor(factory)
@@ -80,6 +85,7 @@ def test_duplicate_submit(factory: sessionmaker[Session]) -> None:
     ex.shutdown()
 
 
+@pytest.mark.postgres
 def test_interrupted_rows(factory: sessionmaker[Session]) -> None:
     import uuid
 
