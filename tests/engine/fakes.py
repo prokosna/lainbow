@@ -13,10 +13,10 @@ import numpy as np
 import numpy.typing as npt
 
 from lainbow.core.method import AnalysisMethod
+from lainbow.core.protocol import PlanOut, PlanTask
 from lainbow.core.settings import EngineSettings
 from lainbow.engine.client import ServerClient
 from lainbow.engine.models.base import EmbedResult
-from lainbow.engine.protocol import PlanOut, PlanTask
 
 DIM = 8
 RATE = 16000

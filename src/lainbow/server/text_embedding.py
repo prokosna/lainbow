@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import httpx
+from pydantic import ValidationError
+
+from lainbow.core.protocol import TextEmbeddingIn, TextEmbeddingOut
 
 TIMEOUT_SEC = 30.0
 
@@ -20,13 +23,14 @@ class TextEmbedder:
 
     def embed(self, model: str, text: str) -> list[float]:
         """Return the embedding of ``text`` for ``model``."""
+        payload = TextEmbeddingIn(model=model, text=text).model_dump()
         try:
-            response = self._client.post(self._url, json={"model": model, "text": text})
+            response = self._client.post(self._url, json=payload)
             response.raise_for_status()
-            embedding = response.json()["embedding"]
-        except (httpx.HTTPError, ValueError, KeyError) as e:
+            parsed = TextEmbeddingOut.model_validate(response.json())
+        except (httpx.HTTPError, ValidationError, ValueError) as e:
             raise TextEmbeddingUnavailableError(str(e)) from e
-        return [float(x) for x in embedding]
+        return parsed.embedding
 
     def close(self) -> None:
         """Release the HTTP connections."""
