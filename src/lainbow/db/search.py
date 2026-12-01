@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from lainbow.db.neighbors import profile_stats
 from lainbow.db.schema import NeighborProfile, NeighborStat, Track
-from lainbow.db.vectors import profile_literal, set_ef_search, validate_profile, vector_table
+from lainbow.db.vectors import profile_literal, set_ef_search, vector_table
 
 CANDIDATES = 200
 
@@ -50,7 +50,6 @@ def _nearest_statement(
     csls_k: int = 0,
 ) -> Select[Any]:
     """Build the SELECT query for nearest neighbor search."""
-    valid_profile = validate_profile(profile)
     tbl = vector_table(model)
     use_csls = prof is not None and prof.k == csls_k
 
@@ -81,7 +80,7 @@ def _nearest_statement(
                 NeighborStat,
                 (NeighborStat.track_id == near.c.track_id)
                 & (NeighborStat.model == model)
-                & (NeighborStat.profile == valid_profile),
+                & (NeighborStat.profile == profile),
             )
             .order_by(
                 (2 * (1 - near.c.distance) - func.coalesce(NeighborStat.r, prof.mean_r)).desc(),

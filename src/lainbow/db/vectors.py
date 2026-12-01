@@ -7,6 +7,7 @@ import re
 
 from pgvector.sqlalchemy import Vector
 from sqlalchemy import BigInteger, Column, Connection, ForeignKey, MetaData, Table, Text, text
+from sqlalchemy.dialects import postgresql
 from sqlalchemy.orm import Session
 
 from lainbow.core import models
@@ -18,6 +19,8 @@ _PROFILE_PATTERN = re.compile(r"^[a-z0-9-]+$")
 vector_metadata = MetaData(naming_convention=POSTGRES_NAMING_CONVENTION)
 
 _VECTOR_TABLE_CACHE: dict[tuple[str, int], Table] = {}
+# SQLAlchemy's dialect() factory has no type annotations in stubs.
+_PG_QUOTE = postgresql.dialect().identifier_preparer.quote  # type: ignore[no-untyped-call]
 
 
 def validate_profile(profile: str) -> str:
@@ -87,11 +90,8 @@ def vector_table(model: str) -> Table:
 
 
 def quoted_vector_table_name(model: str) -> str:
-    """Return the double-quoted vector table name for the given model."""
-    tbl = vector_table(model)
-    if '"' in tbl.name:
-        raise ValueError(f"Invalid vector table name: {tbl.name!r}")
-    return f'"{tbl.name}"'
+    """Return the PostgreSQL-quoted vector table name for the given model."""
+    return _PG_QUOTE(vector_table(model).name)
 
 
 def set_ef_search(session: Session, ef_search: int) -> None:

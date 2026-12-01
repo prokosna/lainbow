@@ -98,9 +98,30 @@ def test_profile_literal() -> None:
             profile_literal(invalid)
 
 
-def test_quoted_vector_table_name() -> None:
-    """quoted_vector_table_name returns the double-quoted vectors_<model> table name."""
-    assert quoted_vector_table_name(ModelId.MUQ) == f'"vectors_{ModelId.MUQ}"'
+def test_quoted_vector_table_name(monkeypatch: pytest.MonkeyPatch) -> None:
+    """quoted_vector_table_name uses PostgreSQL identifier quoting."""
+    assert quoted_vector_table_name(ModelId.MUQ) == f"vectors_{ModelId.MUQ}"
+
+    fake_models: dict[str, ModelSpec] = {str(k): v for k, v in MODELS.items()}
+    base_spec = MODELS[ModelId.MUQ]
+    for model_name, expected in [
+        ("Fake-Upper", '"vectors_Fake-Upper"'),
+        ('odd"name', '"vectors_odd""name"'),
+    ]:
+        fake_models[model_name] = ModelSpec(
+            id=model_name,
+            dimension=8,
+            sample_rate=base_spec.sample_rate,
+            clip_sec=base_spec.clip_sec,
+            revision=base_spec.revision,
+            description="Fake quoting test model",
+            short_name="FakeQuote",
+            purposes=base_spec.purposes,
+            default_method=base_spec.default_method,
+            memory_gb=base_spec.memory_gb,
+        )
+        monkeypatch.setattr("lainbow.core.models.MODELS", fake_models)
+        assert quoted_vector_table_name(model_name) == expected
 
 
 def test_set_ef_search_rejects_non_positive() -> None:
