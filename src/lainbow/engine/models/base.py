@@ -2,7 +2,7 @@
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import Any, Protocol, runtime_checkable
 
 import numpy as np
 import numpy.typing as npt
@@ -34,6 +34,7 @@ class AudioModel(Protocol):
         ...
 
 
+@runtime_checkable
 class TextModel(Protocol):
     """A model that can also embed text into the same space."""
 

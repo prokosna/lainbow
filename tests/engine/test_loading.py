@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 from lainbow.engine import audio, loading
 from lainbow.engine.loading import available_memory_gb, choose_loading
 from lainbow.engine.models.base import AudioModel
+from lainbow.engine.pool import ModelPool
 from lainbow.engine.text_api import create_app
 from lainbow.engine.worker import InsufficientGpuMemoryError, Worker
 
@@ -139,7 +140,8 @@ def test_sequential_worker(tmp_path: Path) -> None:
     a, b = FakeModel("a"), FakeModel("b")
     a.log = b.log = log
     models: dict[str, AudioModel] = {"a": a, "b": b}
-    worker = Worker(server.client(), models, make_settings(), server.plan, loading="sequential")
+    pool = ModelPool(models, loading="sequential")
+    worker = Worker(server.client(), pool, make_settings(), server.plan)
 
     assert [worker.run_once() for _ in range(2)] == [4, 4]
     assert worker.run_once() == 0
@@ -164,10 +166,11 @@ def test_oom_switches_to_sequential(tmp_path: Path) -> None:
     server.add_track(1)
     a, b = FakeModel("a"), OomModel("b")
     models: dict[str, AudioModel] = {"a": a, "b": b}
-    worker = Worker(server.client(), models, make_settings(), server.plan)
+    pool = ModelPool(models, loaded=models)
+    worker = Worker(server.client(), pool, make_settings(), server.plan)
 
     assert worker.run_once() >= 1
-    assert worker._loading == "sequential"
+    assert pool.loading == "sequential"
     assert a.unloads == 1
     assert b.unloads == 0
     for body in server.posted:
@@ -180,14 +183,9 @@ def _text_rotation(tmp_path: Path, pinned: frozenset[str]) -> tuple[FakeModel, F
     server.add_track(1)
     a, b = FakeModel("a"), FakeModel("b")
     models: dict[str, AudioModel] = {"a": a, "b": b}
-    worker = Worker(
-        server.client(),
-        models,
-        make_settings(),
-        server.plan,
-        loading="sequential",
-        pinned=pinned,
-    )
+    pool = ModelPool(models, loading="sequential", pinned=pinned)
+    pool.load_initial()
+    worker = Worker(server.client(), pool, make_settings(), server.plan)
     while worker.run_once():
         pass
     return a, b
@@ -197,7 +195,7 @@ def test_sequential_keeps_pinned_model_loaded(tmp_path: Path) -> None:
     a, b = _text_rotation(tmp_path, frozenset({"b"}))
     assert b.unloads == 0
     assert a.unloads >= 1
-    client = TestClient(create_app({"a": a, "b": b}))
+    client = TestClient(create_app(ModelPool({"a": a, "b": b}, loaded={"b"})))
     r = client.post("/text-embedding", json={"model": "b", "text": "hello"})
     assert r.status_code == 200
 
@@ -212,7 +210,8 @@ def test_oom_fallback_keeps_pinned(tmp_path: Path) -> None:
     server.add_track(1)
     a, b, c = FakeModel("a"), FakeModel("b"), OomModel("c")
     models: dict[str, AudioModel] = {"a": a, "b": b, "c": c}
-    worker = Worker(server.client(), models, make_settings(), server.plan, pinned=frozenset({"b"}))
+    pool = ModelPool(models, pinned=frozenset({"b"}), loaded=models)
+    worker = Worker(server.client(), pool, make_settings(), server.plan)
     worker.run_once()
     assert (a.unloads, b.unloads, c.unloads) == (1, 0, 0)
 
@@ -229,7 +228,8 @@ def test_sequential_oom_with_one_model_is_fatal(tmp_path: Path) -> None:
     server.add_track(1)
     server.add_track(2)
     models: dict[str, AudioModel] = {"a": OomAfterOneModel("a")}
-    worker = Worker(server.client(), models, make_settings(), server.plan, loading="sequential")
+    pool = ModelPool(models, loading="sequential")
+    worker = Worker(server.client(), pool, make_settings(), server.plan)
 
     with pytest.raises(InsufficientGpuMemoryError, match="GPU memory is too small for a"):
         worker.run_once()

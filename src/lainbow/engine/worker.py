@@ -16,8 +16,7 @@ from lainbow.core.protocol import ClaimItem, FailureIn, PlanOut, PlanTask, Resul
 from lainbow.core.settings import EngineSettings
 from lainbow.engine import audio
 from lainbow.engine.client import ServerClient, ServerUnreachableError
-from lainbow.engine.loading import Loading
-from lainbow.engine.models.base import AudioModel
+from lainbow.engine.pool import ModelPool
 
 logger = logging.getLogger(__name__)
 
@@ -77,24 +76,14 @@ class Worker:
     def __init__(
         self,
         client: ServerClient,
-        models: Mapping[str, AudioModel],
+        pool: ModelPool,
         settings: EngineSettings,
         plan: PlanOut | None = None,
-        *,
-        device: str = "cpu",
-        loading: Loading = "together",
-        pinned: frozenset[str] = frozenset(),
     ) -> None:
         self.client = client
-        self.models = models
+        self.pool = pool
         self.settings = settings
         self._plan = plan
-        self._device = device
-        self._loading: Loading = loading
-        # Models that are never unloaded (they serve the text endpoint).
-        self._pinned = pinned
-        # Models currently loaded (the caller loads all of them, or just the pinned ones).
-        self._loaded: set[str] = set(models) if loading == "together" else set(pinned)
         # Sequential mode: where in the plan order the next claim starts.
         self._cursor = 0
         self._decoders = settings.decoders or min(MAX_DECODERS, os.cpu_count() or 1)
@@ -155,7 +144,7 @@ class Worker:
                 clips = audio.slice_clips(
                     decoded[jt.plan.sample_rate], jt.plan.sample_rate, jt.spans
                 )
-                out = self.models[jt.model].embed(clips)
+                out = self.pool.embed(jt.model, clips)
                 results.append(
                     ResultIn(
                         track_id=track_id,
@@ -190,34 +179,16 @@ class Worker:
                 )
         return plan
 
-    def _activate(self, model_id: str) -> None:
-        """Sequential mode: load ``model_id`` and unload the others, except pinned ones."""
-        for other in sorted(self._loaded - self._pinned - {model_id}):
-            self.models[other].unload()
-            self._loaded.discard(other)
-        if model_id not in self._loaded:
-            self.models[model_id].load(self._device)
-            self._loaded.add(model_id)
-
-    def _switch_to_sequential(self, keep: str) -> None:
-        """Unload every model except ``keep`` and the pinned ones; continue one at a time."""
-        logger.warning("out of GPU memory with all models loaded; switching to sequential loading")
-        for model_id in sorted(self._loaded - self._pinned - {keep}):
-            self.models[model_id].unload()
-            self._loaded.discard(model_id)
-        self._loading = "sequential"
-        self._cursor = list(self.models).index(keep)
-
     def _run_sequential(self) -> int:
         """Claim for one model at a time, moving on when it has no work.
 
         Idle (0) only after a full cycle over all models found nothing; the next cycle starts
         again from the first model.
         """
-        ids = list(self.models)
+        ids = self.pool.model_ids
         for k in range(len(ids)):
             i = (self._cursor + k) % len(ids)
-            self._activate(ids[i])
+            self.pool.activate(ids[i])
             handled = self._process_claim([ids[i]])
             if handled:
                 self._cursor = i
@@ -227,9 +198,9 @@ class Worker:
 
     def run_once(self) -> int:
         """Process one claim; return the number of tracks handled (0 = no work)."""
-        if self._loading == "sequential":
+        if self.pool.loading == "sequential":
             return self._run_sequential()
-        return self._process_claim(list(self.models))
+        return self._process_claim(list(self.pool.model_ids))
 
     def _give_up_on_memory(self, model_id: str) -> None:
         """One model alone does not fit: hand the leases back and stop instead of looping."""
@@ -269,10 +240,11 @@ class Worker:
                     r, f = self._analyze(job, decoded)
                 except _OutOfMemoryError as oom:
                     # Not a failure: the unfinished tracks' leases expire and they are retried.
-                    if self._loading == "sequential":
+                    if self.pool.loading == "sequential":
                         fatal = oom
                     else:
-                        self._switch_to_sequential(oom.model)
+                        self.pool.switch_to_sequential(oom.model)
+                        self._cursor = self.pool.model_ids.index(oom.model)
                     break
                 results += r
                 failures += f

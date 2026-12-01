@@ -2,28 +2,27 @@
 
 import logging
 import threading
-from collections.abc import Mapping
-from typing import Any
 
 import uvicorn
 from fastapi import FastAPI, HTTPException
 
 from lainbow.core.protocol import TextEmbeddingIn, TextEmbeddingOut
+from lainbow.engine.pool import ModelPool
 
 logger = logging.getLogger(__name__)
 
 
-def create_app(models: Mapping[str, Any]) -> FastAPI:
-    """Build the app serving every loaded model that has ``embed_text``."""
-    text_models = {k: m for k, m in models.items() if callable(getattr(m, "embed_text", None))}
+def create_app(pool: ModelPool) -> FastAPI:
+    """Build the app serving every text-capable model in ``pool``."""
     app = FastAPI(title="Lainbow engine text endpoint")
 
     @app.post("/text-embedding")
     def text_embedding(body: TextEmbeddingIn) -> TextEmbeddingOut:
-        model = text_models.get(body.model)
-        if model is None:
+        if not pool.has_text_model(body.model):
             raise HTTPException(status_code=404, detail=f"unknown text model {body.model!r}")
-        return TextEmbeddingOut(embedding=[float(x) for x in model.embed_text(body.text)])
+        return TextEmbeddingOut(
+            embedding=[float(x) for x in pool.embed_text(body.model, body.text)]
+        )
 
     return app
 

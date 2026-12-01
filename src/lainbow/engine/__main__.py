@@ -25,6 +25,7 @@ from lainbow.engine.device import (
 from lainbow.engine.loading import choose_loading
 from lainbow.engine.models import registry
 from lainbow.engine.models.base import AudioModel
+from lainbow.engine.pool import ModelPool
 from lainbow.engine.worker import InsufficientGpuMemoryError, Worker
 
 logger = logging.getLogger(__name__)
@@ -108,14 +109,13 @@ def run(
         else frozenset()
     )
     loading = choose_loading(settings.model_loading, device, models, pinned)
-    for model_id, model in models.items():
-        if loading == "together" or model_id in pinned:
-            model.load(device)
+    pool = ModelPool(models, device=device, loading=loading, pinned=pinned)
+    pool.load_initial()
 
     if settings.text_port > 0:
-        text_api.serve_in_thread(text_api.create_app(models), settings.text_port)
+        text_api.serve_in_thread(text_api.create_app(pool), settings.text_port)
 
-    worker = Worker(client, models, settings, plan, device=device, loading=loading, pinned=pinned)
+    worker = Worker(client, pool, settings, plan)
     try:
         worker.run_forever(stop)
     except (InsufficientGpuMemoryError, EngineOutdatedError) as e:
