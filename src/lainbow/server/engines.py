@@ -10,6 +10,7 @@ import hashlib
 import hmac
 import secrets
 import uuid
+from datetime import UTC, datetime
 from uuid import UUID
 
 from sqlalchemy import func, select
@@ -21,6 +22,8 @@ from lainbow.db.schema import RegisteredEngine
 
 TOKEN_PREFIX = "lbe"
 LOCAL_ENGINE_NAME = "local"
+HEARTBEAT_INTERVAL_SEC: float = 30.0
+TOUCHED_INFO_KEY = "_lainbow_engine_touched"
 
 
 class EngineExistsError(Exception):
@@ -57,8 +60,13 @@ def create_engine(session: Session, name: str) -> str:
     return f"{TOKEN_PREFIX}_{engine_id.hex}_{secret}"
 
 
-def authenticate(session: Session, token: str) -> RegisteredEngine | None:
-    """Return the engine for a valid token (and touch last_seen_at), else None."""
+def authenticate(
+    session: Session,
+    token: str,
+    *,
+    min_touch_interval_sec: float = HEARTBEAT_INTERVAL_SEC,
+) -> RegisteredEngine | None:
+    """Return the engine for a valid token (throttling last_seen_at updates), else None."""
     try:
         engine_id, secret = parse_token(token)
     except ValueError:
@@ -68,9 +76,16 @@ def authenticate(session: Session, token: str) -> RegisteredEngine | None:
         return None
     if not hmac.compare_digest(engine.token_hash, _hash_secret(secret)):
         return None
-    engine.last_seen_at = func.now()  # SQL expression: server clock
-    session.flush()
-    session.refresh(engine)
+    should_touch = (
+        engine.last_seen_at is None
+        or min_touch_interval_sec <= 0
+        or (datetime.now(UTC) - engine.last_seen_at).total_seconds() >= min_touch_interval_sec
+    )
+    if should_touch:
+        engine.last_seen_at = func.now()  # SQL expression: server clock
+        session.flush()
+        session.refresh(engine)
+    session.info[TOUCHED_INFO_KEY] = should_touch
     return engine
 
 
@@ -115,6 +130,7 @@ def remove_engine(session: Session, name: str) -> bool:
 
 
 __all__ = [
+    "HEARTBEAT_INTERVAL_SEC",
     "LOCAL_ENGINE_NAME",
     "EngineExistsError",
     "authenticate",

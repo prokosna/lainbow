@@ -46,9 +46,12 @@ def current_engine(request: Request, session: SessionDep) -> RegisteredEngine:
         session.rollback()
         raise unauthorized
 
+    touched = bool(session.info.pop(engines.TOUCHED_INFO_KEY, False))
     version = request.headers.get("X-Lainbow-Version")
-    engine.version = version
-    session.commit()
+    if engine.version != version:
+        engine.version = version
+    if touched or session.dirty:
+        session.commit()
 
     if version != lainbow.__version__:
         reported = version if version is not None else "unknown"

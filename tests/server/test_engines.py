@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
+import contextlib
 import uuid
 from collections.abc import Iterator
 
 import pytest
-from sqlalchemy import Engine, create_engine, text
+from sqlalchemy import Engine, create_engine, event, select, text
 from sqlalchemy.orm import Session, sessionmaker
 
 from lainbow.db.migrate import upgrade_to_head
+from lainbow.db.schema import RegisteredEngine
 from lainbow.db.session import make_session_factory
 from lainbow.server import engines
 
@@ -102,3 +104,78 @@ def test_remove_engine_releases_leases(db: Engine, factory: sessionmaker[Session
         row = s.execute(text("SELECT lease_until <= now(), engine_id FROM analyses")).one()
         assert row[0] is True
         assert row[1] is None
+
+
+@contextlib.contextmanager
+def _capture_engine_updates(db: Engine) -> Iterator[list[str]]:
+    updates: list[str] = []
+
+    def listener(
+        _conn: object,
+        _cursor: object,
+        statement: str,
+        _parameters: object,
+        _context: object,
+        _executemany: object,
+    ) -> None:
+        if statement.lstrip().upper().startswith("UPDATE ENGINES"):
+            updates.append(statement)
+
+    event.listen(db, "before_cursor_execute", listener)
+    try:
+        yield updates
+    finally:
+        event.remove(db, "before_cursor_execute", listener)
+
+
+@pytest.mark.postgres
+def test_authenticate_throttles_recent_last_seen_at(
+    db: Engine, factory: sessionmaker[Session]
+) -> None:
+    with factory() as s:
+        token = engines.create_engine(s, "gpu1")
+        s.commit()
+
+    with factory() as s:
+        eng = engines.authenticate(s, token)
+        assert eng is not None
+        first_seen = eng.last_seen_at
+        assert first_seen is not None
+        s.commit()
+
+    with _capture_engine_updates(db) as updates, factory() as s:
+        eng2 = engines.authenticate(s, token)
+        assert eng2 is not None
+        assert eng2.last_seen_at == first_seen
+        s.commit()
+    assert updates == []
+
+
+@pytest.mark.postgres
+def test_authenticate_updates_stale_last_seen_at(
+    db: Engine, factory: sessionmaker[Session]
+) -> None:
+    with factory() as s:
+        token = engines.create_engine(s, "gpu1")
+        s.commit()
+
+    with factory() as s:
+        eng = engines.authenticate(s, token)
+        assert eng is not None
+        s.commit()
+
+    with factory() as s:
+        s.execute(text("UPDATE engines SET last_seen_at = now() - interval '60 seconds'"))
+        s.commit()
+        stale_seen = s.scalar(
+            select(RegisteredEngine.last_seen_at).where(RegisteredEngine.name == "gpu1")
+        )
+        assert stale_seen is not None
+
+    with _capture_engine_updates(db) as updates, factory() as s:
+        eng = engines.authenticate(s, token)
+        assert eng is not None
+        assert eng.last_seen_at is not None
+        assert eng.last_seen_at > stale_seen
+        s.commit()
+    assert len(updates) == 1
