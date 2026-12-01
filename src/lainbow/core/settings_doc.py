@@ -83,29 +83,12 @@ def render_markdown() -> str:
     """Return the full text of docs/configuration.md."""
     server = ServerSettings.model_construct(
         database_url=SecretStr(_PLACEHOLDER_DB_URL),
-        music_dir=ServerSettings.model_fields["music_dir"].default,
-        host=ServerSettings.model_fields["host"].default,
-        port=ServerSettings.model_fields["port"].default,
-        scan_interval_min=ServerSettings.model_fields["scan_interval_min"].default,
-        local_engine_token=None,
-        lease_sec=ServerSettings.model_fields["lease_sec"].default,
-        text_engine_url=ServerSettings.model_fields["text_engine_url"].default,
-        models=list(ServerSettings.model_fields["models"].default),
         methods={str(k): spec.default_method for k, spec in models.MODELS.items()},
         explicit_method_vars=frozenset(),
-        log_level="info",
     )
     engine = EngineSettings.model_construct(
         server_url=None,
         token=None,
-        accel=EngineSettings.model_fields["accel"].default,
-        models_dir=EngineSettings.model_fields["models_dir"].default,
-        music_dir=None,
-        claim_size=EngineSettings.model_fields["claim_size"].default,
-        decoders=EngineSettings.model_fields["decoders"].default,
-        text_port=EngineSettings.model_fields["text_port"].default,
-        idle_sec=EngineSettings.model_fields["idle_sec"].default,
-        log_level="info",
     )
     # server_url and token have no default; document them as required.
     engine_rows = [

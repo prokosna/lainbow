@@ -18,6 +18,7 @@ from lainbow.db.schema import Run
 logger = logging.getLogger(__name__)
 
 RunKind = Literal["scan", "vacuum", "analyze", "neighbors"]
+RUN_KINDS: tuple[RunKind, ...] = ("scan", "vacuum", "analyze", "neighbors")
 RunState = Literal["pending", "running", "succeeded", "failed"]
 
 
@@ -81,4 +82,4 @@ def get_run(session: Session, run_id: uuid.UUID) -> Run | None:
     return session.get(Run, run_id)
 
 
-__all__ = ["RunExecutor", "RunKind", "RunState", "get_run"]
+__all__ = ["RUN_KINDS", "RunExecutor", "RunKind", "RunState", "get_run"]

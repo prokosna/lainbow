@@ -9,6 +9,7 @@ import numpy as np
 import numpy.typing as npt
 from huggingface_hub import hf_hub_download
 
+from lainbow.core.models import MODELS
 from lainbow.engine.models.aggregate import l2_normalize, pad_by_wrapping
 from lainbow.engine.models.base import EmbedResult
 
@@ -16,8 +17,6 @@ REPO_ID = "lukewys/laion_clap"
 # Pinned Hugging Face commit. Changing it changes the weights: bump the ModelSpec revision.
 REVISION = "b3708341862f581175dba5c356a4ebf74a9b6651"
 CHECKPOINT = "music_audioset_epoch_15_esc_90.14.pt"
-SAMPLE_RATE = 48000
-CLIP_SEC = 10
 
 
 def _clap_module(**kwargs: Any) -> Any:
@@ -66,7 +65,9 @@ class ClapModel:
         """Embed each clip and average the rows."""
         if self._model is None:
             raise RuntimeError("model is not loaded")
-        length = SAMPLE_RATE * CLIP_SEC
+        spec = MODELS[self.id]
+        assert spec.clip_sec is not None
+        length = int(spec.sample_rate * spec.clip_sec)
         source = np.concatenate(clips)
         padded = [pad_by_wrapping(c, length, source) for c in clips]
         rows = np.asarray(
