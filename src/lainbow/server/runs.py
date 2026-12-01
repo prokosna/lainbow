@@ -1,4 +1,4 @@
-"""Runs: background jobs (scan, vacuum, analyze) executed one at a time and recorded in `runs`."""
+"""Runs: background jobs (scan, vacuum, analyze, neighbors) recorded in `runs`."""
 
 from __future__ import annotations
 
@@ -21,14 +21,29 @@ RunKind = Literal["scan", "vacuum", "analyze", "neighbors"]
 RUN_KINDS: tuple[RunKind, ...] = cast(tuple[RunKind, ...], get_args(RunKind))
 RunState = Literal["pending", "running", "succeeded", "failed"]
 
+_DEDUP_GROUPS: dict[RunKind, tuple[RunKind, ...]] = {
+    "scan": ("scan", "vacuum"),
+    "vacuum": ("scan", "vacuum"),
+    "analyze": ("analyze",),
+    "neighbors": ("neighbors",),
+}
+
+
+class RunInterruptedError(Exception):
+    """Raised when a background run is interrupted by a cooperative stop signal."""
+
 
 class RunExecutor:
-    """Runs jobs sequentially in one background thread and records them in `runs`."""
+    """Runs background jobs across two 1-worker lanes and records them in `runs`."""
 
     def __init__(self, session_factory: sessionmaker[Session]) -> None:
         self._session_factory = session_factory
         self._lock = threading.Lock()
         self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="lainbow-run")
+        self._neighbors_pool = ThreadPoolExecutor(
+            max_workers=1, thread_name_prefix="lainbow-neighbors"
+        )
+        self._stop = threading.Event()
         self._closed = False
         with session_factory() as session:
             session.execute(
@@ -38,27 +53,37 @@ class RunExecutor:
             )
             session.commit()
 
+    @property
+    def stop_event(self) -> threading.Event:
+        """Return the cooperative stop event set on shutdown."""
+        return self._stop
+
     def submit(self, kind: RunKind, job: Callable[[], Mapping[str, Any]]) -> uuid.UUID:
-        """Queue a job; return the id of an active run of the same kind if there is one."""
+        """Queue a job; return the id of an active run in the same dedup group if there is one."""
+        kinds = _DEDUP_GROUPS[kind]
         with self._lock:
             if self._closed:
                 raise RuntimeError("executor is shut down")
             with self._session_factory() as session:
                 active = session.execute(
-                    select(Run.id).where(Run.kind == kind, Run.state.in_(("pending", "running")))
+                    select(Run.id).where(Run.kind.in_(kinds), Run.state.in_(("pending", "running")))
                 ).first()
                 if active is not None:
                     return active[0]
                 run_id = uuid.uuid4()
                 session.add(Run(id=run_id, kind=kind, state="pending"))
                 session.commit()
-            self._pool.submit(self._execute, run_id, job)
+            pool = self._neighbors_pool if kind == "neighbors" else self._pool
+            pool.submit(self._execute, run_id, job)
             return run_id
 
     def _execute(self, run_id: uuid.UUID, job: Callable[[], Mapping[str, Any]]) -> None:
         self._update(run_id, state="running", started_at=datetime.now(UTC))
         try:
             detail = dict(job())
+        except RunInterruptedError:
+            logger.info("run %s interrupted", run_id)
+            self._update(run_id, state="failed", error="interrupted", finished_at=datetime.now(UTC))
         except Exception as e:
             logger.exception("run %s failed", run_id)
             self._update(run_id, state="failed", error=str(e), finished_at=datetime.now(UTC))
@@ -71,10 +96,12 @@ class RunExecutor:
             session.commit()
 
     def shutdown(self) -> None:
-        """Stop accepting new runs and wait for the queued ones."""
+        """Stop accepting new runs, signal cooperative stop, and wait for the queued ones."""
         with self._lock:
             self._closed = True
+            self._stop.set()
         self._pool.shutdown(wait=True)
+        self._neighbors_pool.shutdown(wait=True)
 
 
 def get_run(session: Session, run_id: uuid.UUID) -> Run | None:
@@ -82,4 +109,4 @@ def get_run(session: Session, run_id: uuid.UUID) -> Run | None:
     return session.get(Run, run_id)
 
 
-__all__ = ["RUN_KINDS", "RunExecutor", "RunKind", "RunState", "get_run"]
+__all__ = ["RUN_KINDS", "RunExecutor", "RunInterruptedError", "RunKind", "RunState", "get_run"]

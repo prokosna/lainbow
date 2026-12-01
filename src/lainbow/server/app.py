@@ -49,7 +49,9 @@ async def _periodic_neighbors(state: ServerState, k: int) -> None:
                 needs_refresh, state.session_factory, state.active_tasks, k
             )
             if should_refresh:
-                job = make_neighbors_job(state.session_factory, state.active_tasks, k)
+                job = make_neighbors_job(
+                    state.session_factory, state.active_tasks, k, stop=state.executor.stop_event
+                )
                 await asyncio.to_thread(state.executor.submit, "neighbors", job)
         except Exception:
             logger.exception("could not check or run periodic neighbor stats refresh")

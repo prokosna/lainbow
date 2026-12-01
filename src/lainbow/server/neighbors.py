@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import threading
 import time
 from collections.abc import Callable, Sequence
 from typing import Any
@@ -11,6 +12,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from lainbow.db.neighbors import plan_refresh, refresh
 from lainbow.db.work import Task
+from lainbow.server.runs import RunInterruptedError
 
 logger = logging.getLogger(__name__)
 
@@ -34,12 +36,16 @@ def make_neighbors_job(
     session_factory: sessionmaker[Session] | Callable[[], Session],
     tasks: Sequence[Task],
     k: int,
+    *,
+    stop: threading.Event | None = None,
 ) -> Callable[[], dict[str, Any]]:
     """Build the job that computes neighbor stats for active tasks needing refresh."""
 
     def job() -> dict[str, Any]:
         results: dict[str, Any] = {}
         for task in tasks:
+            if stop is not None and stop.is_set():
+                raise RunInterruptedError("interrupted")
             with session_factory() as session:
                 kind = plan_refresh(session, model=task.model, profile=task.profile, k=k)
             if kind == "none":
@@ -58,7 +64,10 @@ def make_neighbors_job(
                 profile=task.profile,
                 k=k,
                 kind=kind,
+                stop=stop,
             )
+            if stats.get("interrupted"):
+                raise RunInterruptedError("interrupted")
             elapsed = time.monotonic() - t0
             computed = stats.get("computed", 0)
             logger.info(
