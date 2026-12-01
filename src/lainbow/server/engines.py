@@ -10,9 +10,10 @@ import hashlib
 import hmac
 import secrets
 import uuid
+from dataclasses import dataclass
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import ColumnElement, func, select, text, true
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
@@ -21,6 +22,15 @@ from lainbow.db.schema import RegisteredEngine
 
 TOKEN_PREFIX = "lbe"
 LOCAL_ENGINE_NAME = "local"
+HEARTBEAT_INTERVAL_SEC: float = 30.0
+
+
+@dataclass(frozen=True)
+class AuthResult:
+    """Result of authenticating an engine token."""
+
+    engine: RegisteredEngine
+    touched: bool
 
 
 class EngineExistsError(Exception):
@@ -57,21 +67,43 @@ def create_engine(session: Session, name: str) -> str:
     return f"{TOKEN_PREFIX}_{engine_id.hex}_{secret}"
 
 
-def authenticate(session: Session, token: str) -> RegisteredEngine | None:
-    """Return the engine for a valid token (and touch last_seen_at), else None."""
+def authenticate(
+    session: Session,
+    token: str,
+    *,
+    min_touch_interval_sec: float = HEARTBEAT_INTERVAL_SEC,
+) -> AuthResult | None:
+    """Return the engine and touch status for a valid token, else None."""
     try:
         engine_id, secret = parse_token(token)
     except ValueError:
         return None
-    engine = session.get(RegisteredEngine, engine_id)
-    if engine is None:
+    stale_expr: ColumnElement[bool] = (
+        true()
+        if min_touch_interval_sec <= 0
+        else (RegisteredEngine.last_seen_at.is_(None))
+        | (
+            RegisteredEngine.last_seen_at
+            < func.now()
+            - text("make_interval(secs => :interval)").bindparams(
+                interval=float(min_touch_interval_sec)
+            )
+        )
+    )
+    row = session.execute(
+        select(RegisteredEngine, stale_expr).where(RegisteredEngine.id == engine_id)
+    ).one_or_none()
+    if row is None:
         return None
+    engine, is_stale = row
     if not hmac.compare_digest(engine.token_hash, _hash_secret(secret)):
         return None
-    engine.last_seen_at = func.now()  # SQL expression: server clock
-    session.flush()
-    session.refresh(engine)
-    return engine
+    if is_stale:
+        engine.last_seen_at = func.now()  # SQL expression: server clock
+        session.flush()
+        session.refresh(engine)
+        return AuthResult(engine=engine, touched=True)
+    return AuthResult(engine=engine, touched=False)
 
 
 def ensure_local_engine(session: Session, token: str) -> None:
@@ -115,7 +147,9 @@ def remove_engine(session: Session, name: str) -> bool:
 
 
 __all__ = [
+    "HEARTBEAT_INTERVAL_SEC",
     "LOCAL_ENGINE_NAME",
+    "AuthResult",
     "EngineExistsError",
     "authenticate",
     "create_engine",

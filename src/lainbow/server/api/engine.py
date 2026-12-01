@@ -30,7 +30,7 @@ from lainbow.server.state import SessionDep, StateDep
 router = APIRouter(prefix="/engine/v1")
 
 
-def current_engine(request: Request, session: SessionDep) -> RegisteredEngine:
+def current_engine(request: Request, state: StateDep, session: SessionDep) -> RegisteredEngine:
     """Authenticate the bearer token and return the calling engine."""
     unauthorized = HTTPException(
         status_code=401,
@@ -41,14 +41,19 @@ def current_engine(request: Request, session: SessionDep) -> RegisteredEngine:
     scheme, _, token = header.partition(" ")
     if scheme.lower() != "bearer" or not token.strip():
         raise unauthorized
-    engine = engines.authenticate(session, token.strip())
-    if engine is None:
+    # Online/offline status depends on lease_sec; cap touch throttling at half of it.
+    interval = min(engines.HEARTBEAT_INTERVAL_SEC, state.settings.lease_sec / 2)
+    auth = engines.authenticate(session, token.strip(), min_touch_interval_sec=interval)
+    if auth is None:
         session.rollback()
         raise unauthorized
 
+    engine = auth.engine
     version = request.headers.get("X-Lainbow-Version")
-    engine.version = version
-    session.commit()
+    if engine.version != version:
+        engine.version = version
+    if auth.touched or session.dirty:
+        session.commit()
 
     if version != lainbow.__version__:
         reported = version if version is not None else "unknown"

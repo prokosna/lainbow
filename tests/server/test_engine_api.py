@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
 import uuid
 from collections.abc import Iterator
@@ -10,7 +11,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
-from sqlalchemy import Engine, create_engine, func, select, text
+from sqlalchemy import Engine, create_engine, event, func, select, text
 from sqlalchemy.orm import Session, sessionmaker
 
 import lainbow
@@ -316,3 +317,48 @@ def test_audio_not_found_and_traversal(
             assert client.get(f"/engine/v1/tracks/{tid}/audio", headers=auth).status_code == 404
     finally:
         outside.unlink()
+
+
+@contextlib.contextmanager
+def _capture_engine_updates(db: Engine) -> Iterator[list[str]]:
+    updates: list[str] = []
+
+    def listener(
+        _conn: object,
+        _cursor: object,
+        statement: str,
+        _parameters: object,
+        _context: object,
+        _executemany: object,
+    ) -> None:
+        if statement.lstrip().upper().startswith("UPDATE ENGINES"):
+            updates.append(statement)
+
+    event.listen(db, "before_cursor_execute", listener)
+    try:
+        yield updates
+    finally:
+        event.remove(db, "before_cursor_execute", listener)
+
+
+def test_throttled_engine_updates_on_requests(
+    client: TestClient, auth: dict[str, str], db: Engine, factory: sessionmaker[Session]
+) -> None:
+    assert client.get("/engine/v1/plan", headers=auth).status_code == 200
+
+    with _capture_engine_updates(db) as updates:
+        assert client.get("/engine/v1/plan", headers=auth).status_code == 200
+    assert updates == []
+
+    with _capture_engine_updates(db) as updates:
+        resp = client.get(
+            "/engine/v1/plan",
+            headers={**auth, "X-Lainbow-Version": "0.0.1"},
+        )
+    assert resp.status_code == 409
+    assert len(updates) == 1
+
+    with factory() as s:
+        eng = s.scalar(select(RegisteredEngine).where(RegisteredEngine.name == "gpu1"))
+        assert eng is not None
+        assert eng.version == "0.0.1"
