@@ -41,16 +41,19 @@ def current_engine(request: Request, session: SessionDep) -> RegisteredEngine:
     scheme, _, token = header.partition(" ")
     if scheme.lower() != "bearer" or not token.strip():
         raise unauthorized
-    engine = engines.authenticate(session, token.strip())
-    if engine is None:
+    settings: ServerSettings = request.app.state.settings
+    # Online/offline status depends on lease_sec; cap touch throttling at half of it.
+    interval = min(engines.HEARTBEAT_INTERVAL_SEC, settings.lease_sec / 2)
+    auth = engines.authenticate(session, token.strip(), min_touch_interval_sec=interval)
+    if auth is None:
         session.rollback()
         raise unauthorized
 
-    touched = bool(session.info.pop(engines.TOUCHED_INFO_KEY, False))
+    engine = auth.engine
     version = request.headers.get("X-Lainbow-Version")
     if engine.version != version:
         engine.version = version
-    if touched or session.dirty:
+    if auth.touched or session.dirty:
         session.commit()
 
     if version != lainbow.__version__:

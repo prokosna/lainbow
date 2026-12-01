@@ -43,10 +43,11 @@ def test_token_round_trip(factory: sessionmaker[Session]) -> None:
         token = engines.create_engine(s, "gpu1")
         s.commit()
     with factory() as s:
-        eng = engines.authenticate(s, token)
-        assert eng is not None
-        assert eng.name == "gpu1"
-        assert eng.last_seen_at is not None
+        auth = engines.authenticate(s, token)
+        assert auth is not None
+        assert auth.touched is True
+        assert auth.engine.name == "gpu1"
+        assert auth.engine.last_seen_at is not None
         s.commit()
         with pytest.raises(engines.EngineExistsError):
             engines.create_engine(s, "gpu1")
@@ -137,18 +138,42 @@ def test_authenticate_throttles_recent_last_seen_at(
         s.commit()
 
     with factory() as s:
-        eng = engines.authenticate(s, token)
-        assert eng is not None
-        first_seen = eng.last_seen_at
+        auth = engines.authenticate(s, token)
+        assert auth is not None
+        assert auth.touched is True
+        first_seen = auth.engine.last_seen_at
         assert first_seen is not None
         s.commit()
 
     with _capture_engine_updates(db) as updates, factory() as s:
-        eng2 = engines.authenticate(s, token)
-        assert eng2 is not None
-        assert eng2.last_seen_at == first_seen
+        auth2 = engines.authenticate(s, token)
+        assert auth2 is not None
+        assert auth2.touched is False
+        assert auth2.engine.last_seen_at == first_seen
         s.commit()
     assert updates == []
+
+
+@pytest.mark.postgres
+def test_authenticate_zero_interval_always_touches(
+    db: Engine, factory: sessionmaker[Session]
+) -> None:
+    with factory() as s:
+        token = engines.create_engine(s, "gpu1")
+        s.commit()
+
+    with factory() as s:
+        auth = engines.authenticate(s, token, min_touch_interval_sec=0)
+        assert auth is not None
+        assert auth.touched is True
+        s.commit()
+
+    with _capture_engine_updates(db) as updates, factory() as s:
+        auth2 = engines.authenticate(s, token, min_touch_interval_sec=0)
+        assert auth2 is not None
+        assert auth2.touched is True
+        s.commit()
+    assert len(updates) == 1
 
 
 @pytest.mark.postgres
@@ -160,8 +185,9 @@ def test_authenticate_updates_stale_last_seen_at(
         s.commit()
 
     with factory() as s:
-        eng = engines.authenticate(s, token)
-        assert eng is not None
+        auth = engines.authenticate(s, token)
+        assert auth is not None
+        assert auth.touched is True
         s.commit()
 
     with factory() as s:
@@ -173,9 +199,10 @@ def test_authenticate_updates_stale_last_seen_at(
         assert stale_seen is not None
 
     with _capture_engine_updates(db) as updates, factory() as s:
-        eng = engines.authenticate(s, token)
-        assert eng is not None
-        assert eng.last_seen_at is not None
-        assert eng.last_seen_at > stale_seen
+        auth = engines.authenticate(s, token)
+        assert auth is not None
+        assert auth.touched is True
+        assert auth.engine.last_seen_at is not None
+        assert auth.engine.last_seen_at > stale_seen
         s.commit()
     assert len(updates) == 1
