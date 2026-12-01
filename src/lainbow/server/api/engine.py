@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -10,27 +9,16 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
-from sqlalchemy.orm import Session
 
 import lainbow
 from lainbow.core.method import AnalysisMethod
 from lainbow.core.models import MODELS
-from lainbow.core.settings import ServerSettings
 from lainbow.db import work
 from lainbow.db.schema import RegisteredEngine, Track
-from lainbow.db.work import Task
 from lainbow.server import engines
+from lainbow.server.state import SessionDep, StateDep
 
 router = APIRouter(prefix="/engine/v1")
-
-
-def get_session(request: Request) -> Iterator[Session]:
-    """Yield a database session for the request."""
-    with request.app.state.session_factory() as session:
-        yield session
-
-
-SessionDep = Annotated[Session, Depends(get_session)]
 
 
 def current_engine(request: Request, session: SessionDep) -> RegisteredEngine:
@@ -158,23 +146,17 @@ class ReleaseOut(BaseModel):
     released: int
 
 
-def _active_tasks(request: Request) -> tuple[Task, ...]:
-    tasks: tuple[Task, ...] = request.app.state.active_tasks
-    return tasks
-
-
 @router.get("/plan")
-def get_plan(request: Request, _engine: EngineDep) -> PlanOut:
+def get_plan(state: StateDep, _engine: EngineDep) -> PlanOut:
     """Return the active tasks with the parameters needed to run them."""
-    settings: ServerSettings = request.app.state.settings
     out: list[PlanTask] = []
-    for t in _active_tasks(request):
+    for t in state.active_tasks:
         spec = MODELS[t.model]
         out.append(
             PlanTask(
                 model=t.model,
                 profile=t.profile,
-                method=settings.method_for(t.model),
+                method=state.settings.method_for(t.model),
                 sample_rate=spec.sample_rate,
                 clip_sec=spec.clip_sec,
                 dimension=spec.dimension,
@@ -184,16 +166,15 @@ def get_plan(request: Request, _engine: EngineDep) -> PlanOut:
 
 
 @router.post("/claim")
-def claim(request: Request, body: ClaimIn, engine: EngineDep, session: SessionDep) -> ClaimOut:
+def claim(state: StateDep, body: ClaimIn, engine: EngineDep, session: SessionDep) -> ClaimOut:
     """Lease tracks that still need work for the models this engine can run."""
-    settings: ServerSettings = request.app.state.settings
-    wanted = [t for t in _active_tasks(request) if t.model in body.models]
+    wanted = [t for t in state.active_tasks if t.model in body.models]
     items = work.claim(
         session,
         engine_id=engine.id,
         wanted=wanted,
         limit=body.limit,
-        lease_sec=settings.lease_sec,
+        lease_sec=state.settings.lease_sec,
     )
     session.commit()
     return ClaimOut(
@@ -212,10 +193,10 @@ def claim(request: Request, body: ClaimIn, engine: EngineDep, session: SessionDe
 
 @router.post("/results")
 def post_results(
-    request: Request, body: ResultsIn, engine: EngineDep, session: SessionDep
+    state: StateDep, body: ResultsIn, engine: EngineDep, session: SessionDep
 ) -> ResultsOut:
     """Store results and failures reported by an engine."""
-    active = {(t.model, t.profile) for t in _active_tasks(request)}
+    active = {(t.model, t.profile) for t in state.active_tasks}
 
     for r in body.results:
         if (r.model, r.profile) not in active:
@@ -274,14 +255,13 @@ def release(engine: EngineDep, session: SessionDep) -> ReleaseOut:
 
 @router.get("/tracks/{track_id}/audio")
 def get_audio(
-    track_id: int, request: Request, _engine: EngineDep, session: SessionDep
+    track_id: int, state: StateDep, _engine: EngineDep, session: SessionDep
 ) -> FileResponse:
     """Stream a track's audio file (supports Range requests)."""
-    settings: ServerSettings = request.app.state.settings
     rel = session.scalar(select(Track.path).where(Track.id == track_id))
     if rel is None:
         raise HTTPException(status_code=404, detail="track not found")
-    root = settings.music_dir.resolve()
+    root = state.settings.music_dir.resolve()
     path = (root / rel).resolve()
     if not path.is_relative_to(root) or not Path(path).is_file():
         raise HTTPException(status_code=404, detail="audio file not found")

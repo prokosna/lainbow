@@ -20,6 +20,7 @@ from lainbow.server.api import engine as engine_api
 from lainbow.server.neighbors import make_neighbors_job, needs_refresh
 from lainbow.server.profiles import activate_profiles
 from lainbow.server.runs import RunExecutor
+from lainbow.server.state import ServerState
 from lainbow.server.text_embedding import TextEmbedder
 
 logger = logging.getLogger(__name__)
@@ -29,28 +30,27 @@ NEIGHBORS_START_DELAY_SEC = 60.0
 NEIGHBORS_INTERVAL_SEC = 600.0
 
 
-async def _periodic_scan(app: FastAPI, interval_min: int) -> None:
+async def _periodic_scan(state: ServerState, interval_min: int) -> None:
     await asyncio.sleep(STARTUP_SCAN_DELAY_SEC)
     while True:
         try:
-            executor: RunExecutor = app.state.executor
-            await asyncio.to_thread(executor.submit, "scan", batch.make_scan_job(app.state))
+            job = batch.make_scan_job(state.session_factory, state.settings.music_dir)
+            await asyncio.to_thread(state.executor.submit, "scan", job)
         except Exception:
             logger.exception("could not start the periodic scan")
         await asyncio.sleep(interval_min * 60)
 
 
-async def _periodic_neighbors(app: FastAPI, k: int) -> None:
+async def _periodic_neighbors(state: ServerState, k: int) -> None:
     await asyncio.sleep(NEIGHBORS_START_DELAY_SEC)
     while True:
         try:
-            factory = app.state.session_factory
-            tasks = app.state.active_tasks
-            should_refresh = await asyncio.to_thread(needs_refresh, factory, tasks, k)
+            should_refresh = await asyncio.to_thread(
+                needs_refresh, state.session_factory, state.active_tasks, k
+            )
             if should_refresh:
-                executor: RunExecutor = app.state.executor
-                job = make_neighbors_job(factory, tasks, k)
-                await asyncio.to_thread(executor.submit, "neighbors", job)
+                job = make_neighbors_job(state.session_factory, state.active_tasks, k)
+                await asyncio.to_thread(state.executor.submit, "neighbors", job)
         except Exception:
             logger.exception("could not check or run periodic neighbor stats refresh")
         await asyncio.sleep(NEIGHBORS_INTERVAL_SEC)
@@ -71,23 +71,30 @@ def create_app(
         if factory is None:
             engine = make_engine(settings.database_url.get_secret_value())
             factory = make_session_factory(engine)
-        app.state.session_factory = factory
         if settings.local_engine_token is not None:
             token = settings.local_engine_token.get_secret_value()
             with factory() as session:
                 engines.ensure_local_engine(session, token)
                 session.commit()
-        app.state.active_tasks = await asyncio.to_thread(activate_profiles, factory, settings)
+        active_tasks = await asyncio.to_thread(activate_profiles, factory, settings)
         embedder = text_embedder or TextEmbedder(str(settings.text_engine_url))
-        app.state.text_embedder = embedder
         executor = RunExecutor(factory)
-        app.state.executor = executor
+        state = ServerState(
+            settings=settings,
+            session_factory=factory,
+            active_tasks=active_tasks,
+            text_embedder=embedder,
+            executor=executor,
+        )
+        app.state.server = state
         task: asyncio.Task[None] | None = None
         if settings.scan_interval_min > 0:
-            task = asyncio.create_task(_periodic_scan(app, settings.scan_interval_min))
+            task = asyncio.create_task(_periodic_scan(state, settings.scan_interval_min))
         neighbors_task: asyncio.Task[None] | None = None
         if settings.similar_csls_k > 0:
-            neighbors_task = asyncio.create_task(_periodic_neighbors(app, settings.similar_csls_k))
+            neighbors_task = asyncio.create_task(
+                _periodic_neighbors(state, settings.similar_csls_k)
+            )
         try:
             yield
         finally:
@@ -103,7 +110,6 @@ def create_app(
                 engine.dispose()
 
     app = FastAPI(title="Lainbow Server", version=lainbow.__version__, lifespan=lifespan)
-    app.state.settings = settings
     app.include_router(batch.router)
     app.include_router(engine_api.router)
     app.include_router(songs.router)
