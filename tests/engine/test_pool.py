@@ -37,13 +37,15 @@ def test_load_initial_together_loads_all_and_skips_already_loaded() -> None:
     log: list[str] = []
     a, b = FakeModel("a"), FakeModel("b")
     a.log = b.log = log
-    pool = ModelPool({"a": a, "b": b}, device="cuda", loading="together", loaded={"a"})
+    pool = ModelPool({"a": a, "b": b}, device="cuda", loading="together")
 
+    pool.activate("a")
+    log.clear()
     pool.load_initial()
 
     assert log == ["load b"]
+    assert a.loaded == "cuda"
     assert b.loaded == "cuda"
-    assert a.loaded is None  # skipped because "a" was already in `loaded`
 
 
 def test_load_initial_sequential_loads_only_pinned() -> None:
@@ -74,8 +76,9 @@ def test_activate_and_switch_to_sequential_preserve_pinned() -> None:
         device="cpu",
         loading="together",
         pinned=frozenset({"b"}),
-        loaded={"a", "b", "c"},
     )
+    pool.load_initial()
+    log.clear()
 
     pool.switch_to_sequential(keep="c")
     assert pool.loading == "sequential"
@@ -95,7 +98,8 @@ def test_has_text_model_and_embed_text_reject_non_text_models() -> None:
         "audio_only": AudioOnlyModel("audio_only"),
         "with_text": FakeModel("with_text"),
     }
-    pool = ModelPool(models, loaded=models)
+    pool = ModelPool(models)
+    pool.load_initial()
 
     assert pool.has_text_model("with_text") is True
     assert pool.has_text_model("audio_only") is False
@@ -134,7 +138,8 @@ def test_embed_and_embed_text_are_serialized_across_threads() -> None:
             return super().embed_text(text)
 
     model = TrackingModel("m")
-    pool = ModelPool({"m": model}, loaded={"m"})
+    pool = ModelPool({"m": model})
+    pool.load_initial()
     barrier = threading.Barrier(4)
     errors: list[BaseException] = []
 
@@ -168,3 +173,40 @@ def test_embed_and_embed_text_are_serialized_across_threads() -> None:
 
     assert errors == []
     assert max_active == 1
+
+
+def test_embed_text_on_pinned_model_does_not_block_on_activate_load() -> None:
+    load_entered = threading.Event()
+    release_load = threading.Event()
+
+    class BlockingLoadModel(FakeModel):
+        def load(self, device: str) -> None:
+            load_entered.set()
+            assert release_load.wait(timeout=5.0)
+            super().load(device)
+
+    a, b = BlockingLoadModel("a"), FakeModel("b")
+    pool = ModelPool({"a": a, "b": b}, loading="sequential", pinned=frozenset({"b"}))
+    pool.load_initial()
+
+    errors: list[BaseException] = []
+
+    def run_activate() -> None:
+        try:
+            pool.activate("a")
+        except BaseException as exc:
+            errors.append(exc)
+
+    t = threading.Thread(target=run_activate)
+    t.start()
+    try:
+        assert load_entered.wait(timeout=2.0)
+        out = pool.embed_text("b", "query")
+        assert len(out) > 0
+    finally:
+        release_load.set()
+        t.join(timeout=2.0)
+
+    assert not t.is_alive()
+    assert errors == []
+    assert a.loaded == "cpu"

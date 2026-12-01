@@ -46,9 +46,11 @@ needs_ffmpeg = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg
 
 
 def _worker(server: MockServer, models: dict[str, AudioModel], **settings: object) -> Worker:
+    pool = ModelPool(models)
+    pool.load_initial()
     return Worker(
         server.client(),
-        ModelPool(models, loaded=models),
+        pool,
         make_settings(**settings),
         server.plan,
     )
@@ -210,9 +212,11 @@ def test_worker_run_forever_propagates_engine_outdated_error(
         return httpx.Response(409, json={"detail": detail_msg})
 
     client = ServerClient("http://server", "tok", transport=httpx.MockTransport(handler_409))
+    pool = ModelPool({"a": FakeModel("a")})
+    pool.load_initial()
     worker = Worker(
         client,
-        ModelPool({"a": FakeModel("a")}, loaded={"a"}),
+        pool,
         make_settings(),
         server.plan,
     )
@@ -254,7 +258,9 @@ def test_decode_error(tmp_path: Path) -> None:
 
 
 def test_text_api() -> None:
-    http = TestClient(create_app(ModelPool({"a": FakeModel("a")}, loaded={"a"})))
+    pool = ModelPool({"a": FakeModel("a")})
+    pool.load_initial()
+    http = TestClient(create_app(pool))
     r = http.post("/text-embedding", json={"model": "a", "text": "hello"})
     assert r.status_code == 200
     assert r.json()["embedding"] == list(FakeModel().embed_text("hello"))

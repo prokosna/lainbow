@@ -166,7 +166,8 @@ def test_oom_switches_to_sequential(tmp_path: Path) -> None:
     server.add_track(1)
     a, b = FakeModel("a"), OomModel("b")
     models: dict[str, AudioModel] = {"a": a, "b": b}
-    pool = ModelPool(models, loaded=models)
+    pool = ModelPool(models)
+    pool.load_initial()
     worker = Worker(server.client(), pool, make_settings(), server.plan)
 
     assert worker.run_once() >= 1
@@ -195,7 +196,9 @@ def test_sequential_keeps_pinned_model_loaded(tmp_path: Path) -> None:
     a, b = _text_rotation(tmp_path, frozenset({"b"}))
     assert b.unloads == 0
     assert a.unloads >= 1
-    client = TestClient(create_app(ModelPool({"a": a, "b": b}, loaded={"b"})))
+    pool = ModelPool({"a": a, "b": b})
+    pool.load_initial()
+    client = TestClient(create_app(pool))
     r = client.post("/text-embedding", json={"model": "b", "text": "hello"})
     assert r.status_code == 200
 
@@ -210,7 +213,8 @@ def test_oom_fallback_keeps_pinned(tmp_path: Path) -> None:
     server.add_track(1)
     a, b, c = FakeModel("a"), FakeModel("b"), OomModel("c")
     models: dict[str, AudioModel] = {"a": a, "b": b, "c": c}
-    pool = ModelPool(models, pinned=frozenset({"b"}), loaded=models)
+    pool = ModelPool(models, pinned=frozenset({"b"}))
+    pool.load_initial()
     worker = Worker(server.client(), pool, make_settings(), server.plan)
     worker.run_once()
     assert (a.unloads, b.unloads, c.unloads) == (1, 0, 0)
