@@ -24,6 +24,7 @@ def test_openapi_stats_schema() -> None:
         "application/json"
     ]["schema"]["$ref"]
     component_name = ref.rsplit("/", 1)[-1]
+    assert component_name == "StatsOut"
     props = schema["components"]["schemas"][component_name]["properties"]
     expected = {
         "total_songs",

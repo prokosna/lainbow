@@ -26,7 +26,7 @@ class AnalysisProgressOut(BaseModel):
     pending: int = Field(description="Tracks not analyzed yet and not currently leased.")
 
 
-class StatsOut(BaseModel):
+class _StatsBase(BaseModel):
     """Library and analysis statistics.
 
     Dynamic ``songs_with_<model>`` fields are added from ``MODELS`` for compatibility
@@ -68,16 +68,16 @@ _songs_with_fields: dict[str, Any] = {
     for model_id in models.MODELS
 }
 
-_StatsResponse: type[StatsOut] = create_model(
-    "StatsResponse",
-    __doc__=StatsOut.__doc__,
-    __base__=StatsOut,
+StatsOut: type[_StatsBase] = create_model(
+    "StatsOut",
+    __doc__=_StatsBase.__doc__,
+    __base__=_StatsBase,
     **_songs_with_fields,
 )
 
 
-@router.get("/stats", response_model=_StatsResponse)
-def get_stats(state: StateDep, session: SessionDep) -> StatsOut:
+@router.get("/stats", response_model=StatsOut)
+def get_stats(state: StateDep, session: SessionDep) -> _StatsBase:
     """Return song counts per model and the state of background runs."""
     analysis: dict[str, AnalysisProgressOut] = {}
     done: dict[str, int] = {}
@@ -99,7 +99,7 @@ def get_stats(state: StateDep, session: SessionDep) -> StatsOut:
         session.scalar(select(func.count()).select_from(Run).where(Run.state == "running")) or 0
     )
     songs_with = {f"songs_with_{model}": done.get(model, 0) for model in models.MODELS}
-    return _StatsResponse(
+    return StatsOut(
         total_songs=total_songs,
         pending_tasks=pending_tasks,
         running_tasks=running_tasks,
