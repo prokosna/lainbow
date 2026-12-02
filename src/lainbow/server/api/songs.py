@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, HTTPException, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from lainbow.core import models
 from lainbow.core.models import Purpose
@@ -117,19 +117,54 @@ def similar_songs(
     return _songs(hits)
 
 
+AnalysisState = Literal["pending", "leased", "done", "failed"]
+
+
+class TaskAnalysisOut(BaseModel):
+    """Analysis state of a single track for one active model."""
+
+    profile: str = Field(description="Active profile identifier for this model.")
+    state: AnalysisState = Field(
+        description=(
+            "Current analysis state: pending (not yet analyzed or lease expired), "
+            "leased, done, or failed."
+        )
+    )
+    details: dict[str, Any] | None = Field(
+        description="Optional model-specific analysis details, or null if none."
+    )
+
+
+class SongAnalysisOut(BaseModel):
+    """Track metadata and per-model analysis states."""
+
+    file_path: str
+    title: str | None
+    artist: str | None
+    albumartist: str | None
+    album: str | None
+    genre: str | None
+    duration_sec: float
+    analyses: dict[str, TaskAnalysisOut]
+
+
 @router.get("/{file_path:path}/analysis")
-def song_analysis(state: StateDep, session: SessionDep, file_path: str) -> dict[str, Any]:
+def song_analysis(state: StateDep, session: SessionDep, file_path: str) -> SongAnalysisOut:
     """Return the analysis state of a song for every active model."""
     track = track_by_path(session, file_path)
     if track is None:
         raise HTTPException(status_code=404, detail=f"{file_path} is not in the library")
-    return {
-        "file_path": track.path,
-        "title": track.title,
-        "artist": track.artist,
-        "albumartist": track.albumartist,
-        "album": track.album,
-        "genre": track.genre,
-        "duration_sec": track.duration_sec,
-        "analyses": track_analyses(session, track.id, state.active_tasks),
+    raw_analyses = track_analyses(session, track.id, state.active_tasks)
+    analyses = {
+        model_id: TaskAnalysisOut.model_validate(info) for model_id, info in raw_analyses.items()
     }
+    return SongAnalysisOut(
+        file_path=track.path,
+        title=track.title,
+        artist=track.artist,
+        albumartist=track.albumartist,
+        album=track.album,
+        genre=track.genre,
+        duration_sec=track.duration_sec,
+        analyses=analyses,
+    )

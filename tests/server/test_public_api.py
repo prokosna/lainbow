@@ -313,3 +313,22 @@ def test_analyze_run_retries_failed(factory: sessionmaker[Session]) -> None:
         stats = c.get("/api/v1/stats").json()
         assert stats["analysis"]["muq"]["failed"] == 0
         assert stats["analysis"]["muq"]["pending"] == 1
+
+
+def test_stats_includes_monkeypatched_model(
+    factory: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import dataclasses
+
+    settings = make_settings("muq")
+    fake = dataclasses.replace(MERT, id="fake_model")
+    monkeypatch.setattr("lainbow.core.models.MODELS", {**models.MODELS, "fake_model": fake})
+    with factory() as session:
+        activate_profiles(factory, settings)
+        add_track(session, "t/0.flac")
+        session.commit()
+    with TestClient(create_app(settings, session_factory=factory)) as c:
+        resp = c.get("/api/v1/stats")
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["songs_with_fake_model"] == 0
