@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any
 
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field
 from lainbow.core import models
 from lainbow.core.models import Purpose
 from lainbow.db.search import Hit, nearest, track_by_path, vector_of
-from lainbow.db.tracks import track_analyses
+from lainbow.db.tracks import AnalysisState, track_analyses
 from lainbow.db.work import Task
 from lainbow.server.state import ServerState, SessionDep, StateDep
 from lainbow.server.text_embedding import TextEmbeddingUnavailableError
@@ -117,9 +117,6 @@ def similar_songs(
     return _songs(hits)
 
 
-AnalysisState = Literal["pending", "leased", "done", "failed"]
-
-
 class TaskAnalysisOut(BaseModel):
     """Analysis state of a single track for one active model."""
 
@@ -156,7 +153,8 @@ def song_analysis(state: StateDep, session: SessionDep, file_path: str) -> SongA
         raise HTTPException(status_code=404, detail=f"{file_path} is not in the library")
     raw_analyses = track_analyses(session, track.id, state.active_tasks)
     analyses = {
-        model_id: TaskAnalysisOut.model_validate(info) for model_id, info in raw_analyses.items()
+        model_id: TaskAnalysisOut(profile=info.profile, state=info.state, details=info.details)
+        for model_id, info in raw_analyses.items()
     }
     return SongAnalysisOut(
         file_path=track.path,

@@ -10,7 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from typing import Any, Literal, cast, get_args
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session, sessionmaker
 
 from lainbow.db.schema import Run
@@ -109,4 +109,17 @@ def get_run(session: Session, run_id: uuid.UUID) -> Run | None:
     return session.get(Run, run_id)
 
 
-__all__ = ["RUN_KINDS", "RunExecutor", "RunInterruptedError", "RunKind", "RunState", "get_run"]
+def count_runs(session: Session, state: RunState) -> int:
+    """Return the number of runs in the given state."""
+    return session.scalar(select(func.count()).select_from(Run).where(Run.state == state)) or 0
+
+
+__all__ = [
+    "RUN_KINDS",
+    "RunExecutor",
+    "RunInterruptedError",
+    "RunKind",
+    "RunState",
+    "count_runs",
+    "get_run",
+]
