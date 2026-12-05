@@ -1,5 +1,17 @@
 # Changelog
 
+## [2.1.1](https://github.com/prokosna/lainbow/compare/v2.1.0...v2.1.1) (2026-12-05)
+
+
+### Bug Fixes
+
+* eliminate SSOT drift across db, core, server, and engine ([#14](https://github.com/prokosna/lainbow/issues/14)) ([d9fe063](https://github.com/prokosna/lainbow/commit/d9fe06369d2f1ed1dd7ebdb5a45f59adad70e0e8))
+
+
+### Performance Improvements
+
+* **server:** throttle DB writes on engine authentication ([#19](https://github.com/prokosna/lainbow/issues/19)) ([3727394](https://github.com/prokosna/lainbow/commit/372739468b089b4b999f3ddbebba4a67958e9ea4))
+
 ## [2.1.0](https://github.com/prokosna/lainbow/compare/v2.0.1...v2.1.0) (2026-10-28)
 
 
