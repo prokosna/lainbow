@@ -14,7 +14,14 @@ from sqlalchemy.orm import Session, sessionmaker
 from lainbow.db.migrate import upgrade_to_head
 from lainbow.db.schema import Run
 from lainbow.db.session import make_session_factory
-from lainbow.server.runs import RUN_KINDS, RunExecutor, RunInterruptedError, RunKind, get_run
+from lainbow.server.runs import (
+    RUN_KINDS,
+    RunExecutor,
+    RunInterruptedError,
+    RunKind,
+    count_runs,
+    get_run,
+)
 
 
 @pytest.fixture
@@ -165,3 +172,28 @@ def test_interrupted_rows(factory: sessionmaker[Session]) -> None:
         run = get_run(s, rid)
         assert run is not None
         assert (run.state, run.error) == ("failed", "interrupted")
+
+
+@pytest.mark.postgres
+def test_count_runs_by_state(factory: sessionmaker[Session]) -> None:
+    import uuid
+
+    with factory() as s:
+        assert count_runs(s, "pending") == 0
+        assert count_runs(s, "running") == 0
+        s.add_all(
+            [
+                Run(id=uuid.uuid4(), kind="scan", state="pending"),
+                Run(id=uuid.uuid4(), kind="analyze", state="pending"),
+                Run(id=uuid.uuid4(), kind="neighbors", state="running"),
+                Run(id=uuid.uuid4(), kind="vacuum", state="succeeded"),
+                Run(id=uuid.uuid4(), kind="scan", state="failed"),
+            ]
+        )
+        s.commit()
+
+    with factory() as s:
+        assert count_runs(s, "pending") == 2
+        assert count_runs(s, "running") == 1
+        assert count_runs(s, "succeeded") == 1
+        assert count_runs(s, "failed") == 1

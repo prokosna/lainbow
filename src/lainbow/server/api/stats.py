@@ -6,11 +6,11 @@ from typing import Any
 
 from fastapi import APIRouter
 from pydantic import BaseModel, ConfigDict, Field, create_model
-from sqlalchemy import func, select
 
 from lainbow.core import models
 from lainbow.db import work
-from lainbow.db.schema import Run, Track
+from lainbow.db.tracks import count_tracks
+from lainbow.server.runs import count_runs
 from lainbow.server.state import SessionDep, StateDep
 
 router = APIRouter(prefix="/api/v1")
@@ -81,7 +81,7 @@ def get_stats(state: StateDep, session: SessionDep) -> _StatsBase:
     """Return song counts per model and the state of background runs."""
     analysis: dict[str, AnalysisProgressOut] = {}
     done: dict[str, int] = {}
-    total_songs = session.scalar(select(func.count()).select_from(Track)) or 0
+    total_songs = count_tracks(session)
     for task in state.active_tasks:
         p = work.progress(session, model=task.model, profile=task.profile)
         done[task.model] = p.done
@@ -92,12 +92,8 @@ def get_stats(state: StateDep, session: SessionDep) -> _StatsBase:
             leased=p.leased,
             pending=p.pending,
         )
-    pending_tasks = (
-        session.scalar(select(func.count()).select_from(Run).where(Run.state == "pending")) or 0
-    )
-    running_tasks = (
-        session.scalar(select(func.count()).select_from(Run).where(Run.state == "running")) or 0
-    )
+    pending_tasks = count_runs(session, "pending")
+    running_tasks = count_runs(session, "running")
     songs_with = {f"songs_with_{model}": done.get(model, 0) for model in models.MODELS}
     return StatsOut(
         total_songs=total_songs,

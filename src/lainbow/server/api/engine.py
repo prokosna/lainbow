@@ -7,7 +7,6 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse
-from sqlalchemy import select
 
 import lainbow
 from lainbow.core.models import MODELS
@@ -23,7 +22,8 @@ from lainbow.core.protocol import (
     TaskRef,
 )
 from lainbow.db import work
-from lainbow.db.schema import RegisteredEngine, Track
+from lainbow.db.schema import RegisteredEngine
+from lainbow.db.tracks import track_path
 from lainbow.server import engines
 from lainbow.server.state import SessionDep, StateDep
 
@@ -185,7 +185,7 @@ def get_audio(
     track_id: int, state: StateDep, _engine: EngineDep, session: SessionDep
 ) -> FileResponse:
     """Stream a track's audio file (supports Range requests)."""
-    rel = session.scalar(select(Track.path).where(Track.id == track_id))
+    rel = track_path(session, track_id)
     if rel is None:
         raise HTTPException(status_code=404, detail="track not found")
     root = state.settings.music_dir.resolve()
